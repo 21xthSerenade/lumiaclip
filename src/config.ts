@@ -69,6 +69,8 @@ export function defaultConfig(): LumiaConfig {
     defaultMode: "auto",
     outputDir: join(process.cwd(), "lumiaclip-output"),
     autoMaxClips: 5,
+    interface: "cli",
+    parallelJobs: 1,
   };
 }
 

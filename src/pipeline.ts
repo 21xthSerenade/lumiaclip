@@ -29,6 +29,8 @@ export interface PipelineOptions {
   contentLanguage: ContentLanguage;
   outputDir: string;
   autoMaxClips: number;
+  /** How many clips are built in parallel (default 1 = sequential). */
+  parallelJobs?: number;
   onProgress?: (stage: string, done: number, total: number) => void;
 }
 
@@ -117,11 +119,14 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
   }
   progress("analyse", 3, 5);
 
-  // 5. Build clips (staged, not yet exported).
-  const clips = [];
-  for (let i = 0; i < moments.length; i++) {
-    progress("clip", 3 + (i / moments.length) * 2, 5);
-    const asset = await buildClip(moments[i], i, {
+  // 5. Build clips (staged, not yet exported). Clips are built in parallel
+  // up to `parallelJobs` at a time; each ffmpeg render is CPU-heavy, so
+  // raising this needs a stronger machine (see the Settings warning).
+  const jobs = Math.max(1, Math.min(8, opts.parallelJobs ?? 1));
+  const clips: Awaited<ReturnType<typeof buildClip>>[] = new Array(moments.length);
+  let built = 0;
+  const buildOne = async (i: number): Promise<void> => {
+    clips[i] = await buildClip(moments[i], i, {
       sourceFile: resolved.file,
       transcript,
       language: opts.contentLanguage,
@@ -129,7 +134,11 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
       workDir: runDir,
       clipPrefix: "clip",
     });
-    clips.push(asset);
+    built++;
+    progress("clip", 3 + (built / moments.length) * 2, 5);
+  };
+  for (let start = 0; start < moments.length; start += jobs) {
+    await Promise.all(moments.slice(start, start + jobs).map((_, k) => buildOne(start + k)));
   }
   progress("clip", 5, 5);
 
@@ -237,14 +246,17 @@ export async function rebuildClip(
   return rebuilt;
 }
 
-/** Run several inputs one after another (queue / batch). */
+/** Run several inputs one after another (queue / batch). Reports queue
+ * progress (video i of n, with percentage) through onProgress. */
 export async function runQueue(
   inputs: string[],
   opts: Omit<PipelineOptions, "input">,
 ): Promise<RunResult[]> {
   const results: RunResult[] = [];
-  for (const input of inputs) {
-    results.push(await runPipeline({ ...opts, input }));
+  for (let i = 0; i < inputs.length; i++) {
+    opts.onProgress?.("queue", i, inputs.length);
+    results.push(await runPipeline({ ...opts, input: inputs[i] }));
+    opts.onProgress?.("queue", i + 1, inputs.length);
   }
   return results;
 }

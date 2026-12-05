@@ -25,26 +25,30 @@ export interface ChatReply {
   text: string;
   quit?: boolean;
   changed?: boolean;
+  /** Show a large frame preview of this clip (handled by the CLI). */
+  previewClip?: number;
 }
 
 const HELP_EN = [
-  "I can fix the last clip job. Try:",
+  "Lumia Agent can fix the last clip job. Try:",
   '  "make the captions bigger" / "make the captions smaller"',
   '  "use the second-best moment for clip 2"',
   '  "make clip 2 60 seconds"',
   '  "change the title of clip 1 to My New Title"',
   '  "regenerate the thumbnail of clip 2"',
+  '  "preview clip 1"',
   '  "show clips"',
   '  "export" (confirm all clips)  •  "quit" to leave',
 ].join("\n");
 
 const HELP_ID = [
-  "Aku bisa memperbaiki hasil clip terakhir. Coba:",
+  "Lumia Agent bisa memperbaiki hasil clip terakhir. Coba:",
   '  "caption lebih besar" / "caption lebih kecil"',
   '  "pakai momen terbaik kedua untuk klip 2"',
   '  "klip 2 jadi 60 detik"',
   '  "ganti judul klip 1 jadi Judul Baru"',
   '  "buat ulang thumbnail klip 2"',
+  '  "preview klip 1"',
   '  "lihat klip"',
   '  "export" (konfirmasi semua klip)  •  "keluar" untuk selesai',
 ].join("\n");
@@ -147,6 +151,15 @@ export async function handleChatMessage(
       text: id ? `Judul klip ${n} diganti jadi "${rebuilt.title}".` : `Clip ${n} title changed to "${rebuilt.title}".`,
       changed: true,
     };
+  }
+
+  // Preview a clip: "preview clip 2" / "preview klip 2".
+  const previewMatch = lower.match(/(?:preview|tampilkan|lihat)\s*(?:clip|klip)\s*(\d+)/);
+  if (previewMatch) {
+    const n = parseInt(previewMatch[1], 10);
+    const clip = result.clips.find((c) => c.index === n);
+    if (!clip) return { text: id ? `Klip ${n} tidak ada.` : `Clip ${n} does not exist.` };
+    return { text: "", previewClip: n };
   }
 
   // Regenerate thumbnail.

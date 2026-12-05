@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // LumiaClip MCP server (stdio). The core of LumiaClip: every step of the
-// clipping job is a tool, so an AI agent can drive the whole pipeline.
+// clipping job is a tool, so Lumia Agent (or any MCP-capable AI agent) can
+// drive the whole pipeline.
 //
 // Tools:
 //   download_video    Resolve a file path or download a social media link
@@ -246,6 +247,7 @@ server.tool(
         contentLanguage: (language as "en" | "id") ?? cfg.contentLanguage,
         outputDir: cfg.outputDir,
         autoMaxClips: cfg.autoMaxClips,
+        parallelJobs: cfg.parallelJobs,
       });
       return text(JSON.stringify(result, null, 2));
     } catch (e) {

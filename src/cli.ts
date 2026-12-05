@@ -14,6 +14,7 @@ import { handleChatMessage } from "./chat.js";
 import { PLATFORMS, VERSION, loadConfig, platformById, repoRoot, saveConfig } from "./config.js";
 import { t } from "./i18n.js";
 import { exportAll, finalizeRun, printProgress, runPipeline, runQueue } from "./pipeline.js";
+import { openInPlayer, renderFramePreview } from "./preview.js";
 import type { ClipMode, ContentLanguage, LumiaConfig, PlatformId, ProgramLanguage, RunResult } from "./types.js";
 import { bold, dim, fail, green, ok, panel, teal, warn } from "./style.js";
 import { formatSeconds } from "./util.js";
@@ -110,30 +111,54 @@ async function pickNumber(rl: RL, prompt: string, options: string[]): Promise<nu
   return n;
 }
 
-/** Preview step: show each staged clip, confirm or reject it, then export. */
+/** Preview step: show each staged clip LARGE (big terminal frame + info),
+ * let the user preview it as much as they want, open it in the system
+ * player, then confirm or reject it before export. */
 async function previewAndExport(rl: RL, result: RunResult, cfg: LumiaConfig): Promise<RunResult> {
   const lang = cfg.programLanguage;
   console.log(`\n${panel(t(lang, "previewTitle"), [
     `Source: ${result.source} (${formatSeconds(result.duration)})`,
-    "Review each clip, then confirm (Y) or reject (n). Rejected clips stay",
-    "in the run folder but are not exported.",
+    "Review each clip as much as you want, then confirm (Y) or reject (n).",
+    "Press (o) to open the clip in your video player.",
+    "Rejected clips stay in the run folder but are not exported.",
   ])}`);
   const confirmed: number[] = [];
   for (const clip of result.clips) {
-    console.log(`\n  ${bold(`#${clip.index}`)}  score ${clip.score}  ${formatSeconds(clip.start)}-${formatSeconds(clip.end)} (${Math.round(clip.duration)}s)`);
-    console.log(`  Title: ${clip.title}`);
-    console.log(`  Thumb: ${clip.thumbnail}`);
-    console.log(`  Tags:  ${clip.tags.join(", ")}`);
-    const answer = await ask(rl, `  ${t(lang, "confirmClip")} [Y/n]: `);
-    if (answer.toLowerCase() !== "n") {
-      confirmed.push(clip.index);
-    } else {
-      console.log(`  ${dim(t(lang, "rejectedClip"))}`);
+    for (;;) {
+      const frame = await renderFramePreview(clip.file, clip.duration / 2);
+      console.log(`\n${bold(`#${clip.index}`)}  score ${clip.score}  ${formatSeconds(clip.start)}-${formatSeconds(clip.end)} (${Math.round(clip.duration)}s)`);
+      console.log(frame);
+      console.log(`  Title: ${clip.title}`);
+      console.log(`  Thumb: ${clip.thumbnail}`);
+      console.log(`  Tags:  ${clip.tags.join(", ")}`);
+      const answer = await ask(rl, `  ${t(lang, "confirmClip")} [Y/n/o=${t(lang, "previewOpen")}]: `);
+      const a = answer.toLowerCase();
+      if (a === "o") {
+        try {
+          await openInPlayer(clip.file);
+          console.log(`  ${dim("Opened in your video player.")}`);
+        } catch (e) {
+          console.log(`  ${fail(e instanceof Error ? e.message : String(e))}`);
+        }
+        continue; // show the preview again
+      }
+      if (a !== "n") confirmed.push(clip.index);
+      else console.log(`  ${dim(t(lang, "rejectedClip"))}`);
+      break;
     }
   }
   const final = finalizeRun(result, confirmed);
   console.log(`\n${ok(`${t(lang, "exportedTo")}: ${join(result.outputDir, "export")} (${confirmed.length}/${result.clips.length})`)}`);
   return final;
+}
+
+/** Print the queue with per-item status: done / running / pending. */
+function printQueue(sources: string[], statuses: Array<"pending" | "running" | "done" | "failed">, lang: ProgramLanguage): void {
+  const lines = sources.map((s, i) => {
+    const mark = statuses[i] === "done" ? green("✓ done") : statuses[i] === "running" ? teal("▶ running") : statuses[i] === "failed" ? fail("failed") : dim("○ pending");
+    return `  ${i + 1}. ${s}  ${mark}`;
+  });
+  console.log(`\n${panel(t(lang, "queueStatus"), lines)}`);
 }
 
 async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<RunResult[]> {
@@ -182,25 +207,36 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<RunResult[]> {
   if (go.toLowerCase() === "n") return [];
 
   const results: RunResult[] = [];
-  try {
-    const runs = await runQueue(sources, {
-      platform,
-      mode,
-      length,
-      contentLanguage,
-      outputDir: cfg.outputDir,
-      autoMaxClips: cfg.autoMaxClips,
-      onProgress: (stage, done, total) => printProgress(stage, done, total),
-    });
-    for (const run of runs) {
+  const statuses: Array<"pending" | "running" | "done" | "failed"> = sources.map(() => "pending");
+  printQueue(sources, statuses, lang);
+  for (let i = 0; i < sources.length; i++) {
+    statuses[i] = "running";
+    printQueue(sources, statuses, lang);
+    try {
+      const run = await runPipeline({
+        input: sources[i],
+        platform,
+        mode,
+        length,
+        contentLanguage,
+        outputDir: cfg.outputDir,
+        autoMaxClips: cfg.autoMaxClips,
+        parallelJobs: cfg.parallelJobs,
+        onProgress: (stage, done, total) => printProgress(stage, done, total),
+      });
+      statuses[i] = "done";
+      printQueue(sources, statuses, lang);
       const final = await previewAndExport(rl, run, cfg);
       printResults(final, cfg);
       results.push(final);
+    } catch (e) {
+      statuses[i] = "failed";
+      printQueue(sources, statuses, lang);
+      const err = e as Error & { fallback?: string };
+      console.log(`\n${fail(err.message)}`);
+      if (err.fallback) console.log(`Fallback: ${err.fallback}`);
+      // Continue with the next queued video instead of aborting the batch.
     }
-  } catch (e) {
-    const err = e as Error & { fallback?: string };
-    console.log(`\n${fail(err.message)}`);
-    if (err.fallback) console.log(`Fallback: ${err.fallback}`);
   }
   return results;
 }
@@ -226,11 +262,13 @@ async function settingsMenu(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
       `  3. Content language:      ${cfg.contentLanguage}`,
       `  4. Output folder:         ${cfg.outputDir}`,
       `  5. Max clips (AUTO mode): ${cfg.autoMaxClips}`,
-      `  6. Back`,
+      `  6. Interface:             ${cfg.interface}${cfg.interface === "web" ? ` (${t(lang, "interfaceNote")})` : ""}`,
+      `  7. Parallel jobs:         ${cfg.parallelJobs} clip${cfg.parallelJobs > 1 ? "s" : ""} at a time`,
+      `  8. Back`,
     ])}`);
-    const raw = await ask(rl, `${t(lang, "promptChoice")} [1-6]: `);
+    const raw = await ask(rl, `${t(lang, "promptChoice")} [1-8]: `);
     const choice = parseInt(raw, 10);
-    if (choice === 6 || Number.isNaN(choice)) return cfg;
+    if (choice === 8 || Number.isNaN(choice)) return cfg;
     let next = { ...cfg };
     if (choice === 1) {
       const ids = Object.keys(PLATFORMS) as PlatformId[];
@@ -249,6 +287,21 @@ async function settingsMenu(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
       const rawMax = await ask(rl, "Max clips (1-10): ");
       const n = parseInt(rawMax, 10);
       if (Number.isFinite(n) && n >= 1 && n <= 10) next.autoMaxClips = n;
+    } else if (choice === 6) {
+      const n = await pickNumber(rl, "Interface", ["CLI (available now)", "Web UI (v0.2.0, not built yet)"]);
+      if (n === 2) {
+        console.log(warn(t(lang, "interfaceNote")));
+        next.interface = "web";
+      } else if (n === 1) {
+        next.interface = "cli";
+      }
+    } else if (choice === 7) {
+      const rawJobs = await ask(rl, "Parallel jobs, clips built at once (1-8): ");
+      const n = parseInt(rawJobs, 10);
+      if (Number.isFinite(n) && n >= 1 && n <= 8) {
+        if (n > 1) console.log(`\n${warn(t(lang, "parallelWarning"))}`);
+        next.parallelJobs = n;
+      }
     } else {
       console.log(fail(t(lang, "invalidChoice")));
       continue;
@@ -266,7 +319,7 @@ async function chatSession(rl: RL, cfg: LumiaConfig): Promise<void> {
     console.log(`\n${t(lang, "noChatJob")}`);
     return;
   }
-  console.log(`\n${panel("Agent Chat", [
+  console.log(`\n${panel("Lumia Agent", [
     t(lang, "chatWelcome"),
     `Job: ${result.source} — ${result.clips.length} clips, ${result.platform} / ${result.mode}`,
   ])}`);
@@ -277,6 +330,17 @@ async function chatSession(rl: RL, cfg: LumiaConfig): Promise<void> {
     if (reply.text === "__EXPORT_ALL__") {
       const final = exportAll(result);
       console.log(ok(`${t(lang, "exportedTo")}: ${join(result.outputDir, "export")} (${final.clips.length}/${final.clips.length})`));
+      continue;
+    }
+    if (reply.previewClip) {
+      const clip = result.clips.find((c) => c.index === reply.previewClip);
+      if (clip) {
+        const frame = await renderFramePreview(clip.file, clip.duration / 2);
+        console.log(`\n${bold(`#${clip.index}`)}  score ${clip.score}  ${formatSeconds(clip.start)}-${formatSeconds(clip.end)}`);
+        console.log(frame);
+        console.log(`  Title: ${clip.title}`);
+        console.log(`  File:  ${clip.file}`);
+      }
       continue;
     }
     console.log(`\n${reply.text}`);
@@ -386,6 +450,7 @@ export async function runDirect(args: DirectArgs): Promise<number> {
       contentLanguage: args.lang,
       outputDir: cfg.outputDir,
       autoMaxClips: cfg.autoMaxClips,
+      parallelJobs: cfg.parallelJobs,
       onProgress: (stage, done, total) => printProgress(stage, done, total),
     });
     for (const run of runs) {

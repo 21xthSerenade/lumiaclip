@@ -28,6 +28,10 @@ export interface LumiaConfig {
   outputDir: string;
   /** Max clips produced in AUTO mode. */
   autoMaxClips: number;
+  /** Interface the user prefers: CLI now; web UI arrives in v0.2.0. */
+  interface: "cli" | "web";
+  /** How many clips are built in parallel per run (default 1). */
+  parallelJobs: number;
 }
 
 export interface TranscriptWord {

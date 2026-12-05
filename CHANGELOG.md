@@ -11,6 +11,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   dark minimal console, AI chat panel left, clip list middle, preview/editor
   right, terminal strip bottom; very dark blue-black background, white/grey
   text, teal accent #64BACE. Direction only, the web UI is not built yet.
+- The in-product AI is named **Lumia Agent** (CLI chat, MCP server, docs).
+- Large terminal frame previews: every staged clip can be previewed as a big
+  ANSI frame as many times as wanted, or opened in the system video player
+  with one key, before export. README states honestly that the CLI preview is
+  still frames, while the v0.2.0 GUI plays video directly.
+- Progress bars with percentage on every job; the queue is always visible
+  (pending / running / done per video).
+- Parallelism setting: interface choice (CLI now, web UI in v0.2.0) and
+  parallel jobs per run, with a warning that more parallelism needs a
+  stronger machine (CPU/RAM) and fast internet for link downloads.
 
 ## [0.1.0] - 2026-12-05
 

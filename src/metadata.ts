@@ -39,7 +39,7 @@ export function makeTitle(text: string, lang: string, fallback: string): string 
   const sentence = firstSentence(text);
   if (!sentence) return fallback;
   // Prefer a question or a strong statement as the title.
-  let title = sentence.replace(/[.!?]+$/, "");
+  let title = sentence.replace(/[.!?]+$/, "").replace(/[,;:]+$/, "");
   if (title.length > 80) {
     const kws = keywords(text, lang, 3);
     title = kws.length ? titleCase(kws.join(" ")) : title.slice(0, 77) + "...";
