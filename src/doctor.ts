@@ -108,6 +108,19 @@ async function checkFasterWhisper(): Promise<CheckRow> {
   } catch {
     // Fall through: python check already reported this.
   }
+  // v0.1.16 wart fix: faster-whisper MISSING is not a failure when
+  // whisper.cpp is present and will be used instead — the backend
+  // check (below) already reports that the run is fine. Mark it
+  // optional so it prints as "Optional:" and never fails the run.
+  if (await whisperCppBin()) {
+    return {
+      name: "faster-whisper",
+      status: "missing",
+      detail: "not installed — whisper.cpp is available and will be used instead",
+      fix: "Optional: install faster-whisper for faster transcription, or keep using whisper.cpp",
+      optional: true,
+    };
+  }
   const is314 = /^Python 3\.14/.test(pyVersion);
   return {
     name: "faster-whisper",
@@ -122,8 +135,9 @@ async function checkFasterWhisper(): Promise<CheckRow> {
 }
 
 async function checkOpenCV(): Promise<CheckRow> {
-  // OpenCV is an OPTIONAL capability for now: face tracking is a future
-  // feature, not this release. Report it, never fail the run over it.
+  // OpenCV is an OPTIONAL capability: speaker-focus (v0.1.16) uses it
+  // when present, and falls back to the static center-crop when it is
+  // not. Report it, never fail the run over it.
   for (const cand of fasterWhisperCandidates()) {
     const version = await pythonCv2Version(cand.cmd);
     if (version) {
@@ -133,7 +147,7 @@ async function checkOpenCV(): Promise<CheckRow> {
   return {
     name: "OpenCV",
     status: "missing",
-    detail: "not installed (optional — face tracking is a future feature)",
+    detail: "not installed (optional — speaker-focus falls back to center-crop without it)",
     fix: "Optional for now. To install: pip install opencv-python (or via uv: uv pip install opencv-python)",
     optional: true,
   };

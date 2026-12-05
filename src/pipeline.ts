@@ -17,12 +17,14 @@ import { isMusicVideo, pickMoments, uniformSplit } from "./analyze.js";
 import { buildClip, makeThumbnail } from "./clip.js";
 import { loadConfig, platformById } from "./config.js";
 import { resolveInput } from "./download.js";
+import { buildCropPath, cropFilterFor, detectFaces, loadFaces } from "./faces.js";
 import { obtainTranscript } from "./subtitles.js";
 import type {
   CaptionStyle,
   ClipAsset,
   ClipMode,
   ContentLanguage,
+  FaceData,
   Moment,
   PlatformId,
   RunResult,
@@ -45,6 +47,9 @@ export interface PipelineOptions {
   captionStyle?: CaptionStyle;
   /** Caption timing shift in milliseconds (-500 to 500, default 0). */
   captionOffsetMs?: number;
+  /** Speaker-focus (face tracking, v0.1.16): the 9:16 crop follows the
+   * person who is speaking. Default ON (config `speakerFocus`). */
+  speakerFocus?: boolean;
   /** Resume an interrupted run in this directory instead of starting fresh. */
   resumeDir?: string;
   onProgress?: (stage: string, done: number, total: number) => void;
@@ -106,6 +111,12 @@ export interface JobState {
   captionStyle: CaptionStyle;
   duration: number;
   transcriptFromWhisper: boolean;
+  /** What produced the transcript: "faster-whisper" | "whisper-cpp" |
+   * "none", or the winning source ("subtitles" | "lyrics") when no
+   * Whisper ran (v0.1.16 wart fix — result.json records the backend). */
+  transcriber?: string;
+  /** True when speaker-focus (face tracking) was on for this run. */
+  speakerFocus?: boolean;
   /** True when the Whisper transcript says this video is music (spoken
    * words under 10% of the duration). Persisted so a resumed run keeps
    * the even-split decision even when the transcript on disk is the
@@ -113,7 +124,7 @@ export interface JobState {
   isMusic?: boolean;
   moments: Moment[];
   clipStatus: Array<{ index: number; status: "pending" | "done" | "failed"; file: string }>;
-  stage: "download" | "transcribe" | "analyse" | "clip" | "complete" | "failed";
+  stage: "download" | "transcribe" | "faces" | "analyse" | "clip" | "complete" | "failed";
   updatedAt: string;
 }
 
@@ -139,6 +150,13 @@ export function loadJobState(runDir: string): JobState | null {
 /**
  * Find an interrupted run for the same input (crash, restart, closed
  * terminal). Returns the project/run directory and its state, or null.
+ *
+ * v0.1.16 resume fix: a run whose download never finished has no
+ * localFile, so it cannot resume — offering it only ends in the
+ * "Cannot resume: the source video is gone ()" dead end. Such runs are
+ * skipped here (the caller starts a fresh job instead, which
+ * re-downloads). A failed run WITH a local file on disk is still
+ * resumable (the normal clip-stage resume path).
  */
 export function findResumableRun(outputDir: string, input: string): { dir: string; state: JobState } | null {
   if (!existsSync(outputDir)) return null;
@@ -147,6 +165,9 @@ export function findResumableRun(outputDir: string, input: string): { dir: strin
     const dir = join(outputDir, d);
     const state = loadJobState(dir);
     if (!state || state.stage === "complete") continue;
+    // No local file (yet): the download never finished, so there is
+    // nothing to resume from. Skip it — a fresh run re-downloads.
+    if (!state.localFile) continue;
     if (state.input === input || state.localFile === absInput || state.source === input) {
       return { dir, state };
     }
@@ -320,7 +341,7 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
     // rebuildClip can reuse it (this also fixes the old gap where the
     // whisper.cpp path never wrote transcript.json).
     progress("transcribe", 0, 100);
-    const { transcript, fallbackReason, note, isMusic } = await obtainTranscript({
+    const { transcript, fallbackReason, backend, note, isMusic } = await obtainTranscript({
       file: resolved.file,
       sourceType: resolved.sourceType,
       source: resolved.source,
@@ -350,10 +371,37 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
     if (note) warnings.push(note);
     if (fallbackReason) warnings.push(fallbackReason);
     state.transcriptFromWhisper = transcript.fromWhisper;
+    // Record what produced the transcript (v0.1.16 wart fix): the
+    // Whisper backend when one ran, else the winning source. result.json
+    // must never read as "no transcriber" when a backend actually ran.
+    state.transcriber = backend ?? transcript.source;
     state.isMusic = isMusic;
-    state.stage = "analyse";
+    state.stage = "faces";
     saveJobState(state, runDir);
     progress("transcribe", 100, 100);
+
+    // 3b. Speaker-focus (v0.1.16): detect faces once per video (cached
+    // as faces.json). No faces / no OpenCV is NOT a failure — the run
+    // falls back to the static center-crop and says so.
+    const speakerFocusOn = opts.speakerFocus ?? true;
+    state.speakerFocus = speakerFocusOn;
+    saveJobState(state, runDir);
+    let faces: FaceData | null = null;
+    if (speakerFocusOn) {
+      progress("faces", 0, 100);
+      faces = await detectFaces(resolved.file, runDir);
+      if (!faces) {
+        warnings.push(
+          "Speaker-focus: no faces found (or OpenCV missing) — clips use the static center-crop.",
+        );
+      }
+      state.stage = "analyse";
+      saveJobState(state, runDir);
+      progress("faces", 100, 100);
+    } else {
+      state.stage = "analyse";
+      saveJobState(state, runDir);
+    }
 
     // 4. Pick moments.
     progress("analyse", 0, 100);
@@ -369,7 +417,7 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
     saveJobState(state, runDir);
     progress("analyse", 100, 100);
 
-    return await finishPipeline(opts, platform, runDir, state, resolved, duration, transcript, moments, warnings, progress);
+    return await finishPipeline(opts, platform, runDir, state, resolved, duration, transcript, moments, warnings, progress, faces, speakerFocusOn);
   } catch (e) {
     state.stage = "failed";
     saveJobState(state, runDir);
@@ -462,6 +510,8 @@ async function finishPipeline(
   moments: Moment[],
   warnings: string[],
   progress: (stage: string, done: number, total: number) => void,
+  faces: FaceData | null = null,
+  speakerFocusOn = false,
 ): Promise<RunResult> {
   // Seed the done set from a previous partial result (resume).
   const done = new Map<number, ClipAsset>();
@@ -487,6 +537,8 @@ async function finishPipeline(
     duration,
     language: transcript.language,
     transcriptFromWhisper: transcript.fromWhisper,
+    transcriber: state.transcriber,
+    speakerFocus: speakerFocusOn,
     clips: [],
     outputDir: runDir,
     warnings,
@@ -510,6 +562,17 @@ async function finishPipeline(
       progress("clip", (built / moments.length) * 100, 100);
       return; // resume: clip already rendered, keep it
     }
+    // Speaker-focus (v0.1.16): the crop path for this moment's window,
+    // from the cached faces + the transcript's speech turns. No faces
+    // (or speaker-focus off) means the static center-crop.
+    let cropFilter: string | undefined;
+    let speakerFocusInfo = null;
+    if (speakerFocusOn && faces) {
+      speakerFocusInfo = buildCropPath(faces, transcript, moments[i].start, moments[i].end);
+      if (speakerFocusInfo) {
+        cropFilter = cropFilterFor(speakerFocusInfo, faces.width, faces.height);
+      }
+    }
     const asset = await buildClip(moments[i], i, {
       sourceFile: resolved.file,
       transcript,
@@ -519,6 +582,8 @@ async function finishPipeline(
       clipPrefix: "clip",
       captionStyle: opts.captionStyle ?? state.captionStyle ?? "highlight",
       captionOffsetMs: opts.captionOffsetMs ?? 0,
+      cropFilter,
+      speakerFocusInfo,
     });
     done.set(asset.index, asset);
     const cs = state.clipStatus.find((s) => s.index === asset.index);
@@ -557,6 +622,13 @@ async function finishPipeline(
 /**
  * Resume an interrupted run: reuse the downloaded file, the transcript and
  * the moments from disk; rebuild only the clips that are missing or failed.
+ *
+ * v0.1.16 resume fix: a run whose download never finished has no
+ * localFile. Instead of the "Cannot resume: the source video is gone ()"
+ * dead end, re-run the download stage when the input is still available
+ * (a URL re-downloads; a local file that still exists is re-used). Only
+ * when the input itself is gone does resume fail — with a message that
+ * says to start a fresh job.
  */
 async function resumePipeline(
   opts: PipelineOptions,
@@ -566,10 +638,29 @@ async function resumePipeline(
   progress: (stage: string, done: number, total: number) => void,
 ): Promise<RunResult> {
   const warnings: string[] = [];
-  if (!existsSync(state.localFile)) {
-    throw new Error(
-      `Cannot resume: the source video is gone (${state.localFile}). Put the file back in place, or start a fresh job.`,
+  // No local file yet: the download never finished. Re-run the download
+  // stage instead of failing — the input is what matters, not the
+  // half-written state.
+  if (!state.localFile || !existsSync(state.localFile)) {
+    const inputGone =
+      state.sourceType === "file" && !existsSync(state.input);
+    if (inputGone) {
+      throw new Error(
+        `Cannot resume: the source video is gone (${state.localFile || state.input}). Start a fresh job with the file (or link) again.`,
+      );
+    }
+    progress("download", 0, 100);
+    const resolved = await resolveInput(state.input, runDir, (pct) =>
+      progress("download", pct, 100),
     );
+    state.source = resolved.source;
+    state.sourceType = resolved.sourceType;
+    state.localFile = resolved.file;
+    state.duration = await probeDuration(resolved.file);
+    state.stage = "transcribe";
+    saveJobState(state, runDir);
+    progress("download", 100, 100);
+    warnings.push("The previous run stopped during download; the video was downloaded again.");
   }
   const resolved = { file: state.localFile, source: state.source, sourceType: state.sourceType };
   const duration = state.duration;
@@ -579,7 +670,7 @@ async function resumePipeline(
     // Transcript lost: re-obtain it (subtitle-first; the expensive part
     // is still skipped for clips that are already rendered).
     progress("transcribe", 0, 100);
-    const { transcript: t, fallbackReason, note, isMusic: m } = await obtainTranscript({
+    const { transcript: t, fallbackReason, backend, note, isMusic: m } = await obtainTranscript({
       file: resolved.file,
       sourceType: resolved.sourceType,
       source: resolved.source,
@@ -609,12 +700,30 @@ async function resumePipeline(
     if (note) warnings.push(note);
     if (fallbackReason) warnings.push(fallbackReason);
     state.transcriptFromWhisper = transcript.fromWhisper;
+    state.transcriber = backend ?? transcript.source;
     state.isMusic = m;
     isMusic = m;
     saveJobState(state, runDir);
     progress("transcribe", 100, 100);
   }
   transcript.duration = duration;
+  // Speaker-focus (v0.1.16): if the run had it on and faces.json is
+  // missing (interrupted before/while detecting), detect now — best
+  // effort, never fatal.
+  const speakerFocusOn = opts.speakerFocus ?? state.speakerFocus ?? true;
+  state.speakerFocus = speakerFocusOn;
+  let faces: FaceData | null = loadFaces(runDir, resolved.file);
+  if (speakerFocusOn && !faces) {
+    progress("faces", 0, 100);
+    faces = await detectFaces(resolved.file, runDir);
+    if (!faces) {
+      warnings.push(
+        "Speaker-focus: no faces found (or OpenCV missing) — clips use the static center-crop.",
+      );
+    }
+    progress("faces", 100, 100);
+  }
+  saveJobState(state, runDir);
   let moments = state.moments;
   if (moments.length === 0) {
     moments = pickMomentsFor(
@@ -636,8 +745,8 @@ async function resumePipeline(
   }
   state.stage = "clip";
   saveJobState(state, runDir);
-  const merged: PipelineOptions = { ...opts, captionStyle: opts.captionStyle ?? state.captionStyle };
-  return finishPipeline(merged, platform, runDir, state, resolved, duration, transcript, moments, warnings, progress);
+  const merged: PipelineOptions = { ...opts, captionStyle: opts.captionStyle ?? state.captionStyle, speakerFocus: speakerFocusOn };
+  return finishPipeline(merged, platform, runDir, state, resolved, duration, transcript, moments, warnings, progress, faces, speakerFocusOn);
 }
 
 /**
@@ -685,6 +794,15 @@ export interface RebuildChanges {
   thumbnailChoice?: 1 | 2;
   /** New title (also regenerates the thumbnail). */
   title?: string;
+  /** New description (agent chat / relay: the agent sets it). */
+  description?: string;
+  /** New SEO tags (agent chat / relay: the agent sets them). */
+  tags?: string[];
+  /** Turn speaker-focus on/off for this clip (rebuilds the crop). */
+  speakerFocus?: boolean;
+  /** Force the crop to follow one face track (chat "focus on the
+   * left/right person", resolved to a track id by the caller). */
+  focusTrack?: number;
 }
 
 /**
@@ -734,6 +852,27 @@ export async function rebuildClip(
     moment.start = Math.max(0, moment.end - len);
   }
 
+  // Speaker-focus for this rebuild (v0.1.16): keep the run's setting
+  // unless the caller toggled it for this clip. Pre-0.1.16 runs have no
+  // setting recorded, so they stay center-crop unless toggled on.
+  const speakerFocusOn = changes.speakerFocus ?? result.speakerFocus ?? false;
+  let cropFilter: string | undefined;
+  let speakerFocusInfo = null;
+  if (speakerFocusOn) {
+    let faces = loadFaces(result.outputDir, result.localFile);
+    if (!faces) {
+      // No cached faces (e.g. an old run, or detection never ran):
+      // detect now, best effort — a miss just means center-crop.
+      faces = await detectFaces(result.localFile, result.outputDir);
+    }
+    if (faces) {
+      speakerFocusInfo = buildCropPath(faces, transcript, moment.start, moment.end, changes.focusTrack);
+      if (speakerFocusInfo) {
+        cropFilter = cropFilterFor(speakerFocusInfo, faces.width, faces.height);
+      }
+    }
+  }
+
   const rebuilt = await buildClip(moment, clipIndex - 1, {
     sourceFile: result.localFile,
     transcript,
@@ -744,7 +883,14 @@ export async function rebuildClip(
     captionSize: changes.captionSize ?? clip.captionSize,
     captionStyle: changes.captionStyle ?? clip.captionStyle ?? result.captionStyle ?? "highlight",
     captionOffsetMs: changes.captionOffsetMs ?? loadConfig().captionOffsetMs ?? 0,
-    titleOverride: changes.title,
+    // Overrides persist: a title/description/tags set by an earlier
+    // rebuild survives a later rebuild that does not re-supply them
+    // (otherwise changing the tags would wipe a custom description).
+    titleOverride: changes.title ?? clip.titleOverride,
+    descriptionOverride: changes.description ?? clip.descriptionOverride,
+    tagsOverride: changes.tags ?? clip.tagsOverride,
+    cropFilter,
+    speakerFocusInfo,
   });
   // Keep the original score unless the moment changed.
   if (!changes.moment) rebuilt.score = clip.score;

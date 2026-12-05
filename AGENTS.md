@@ -43,7 +43,11 @@ Three ways to use it, plus the relay:
   Export files only; the user posts them.
 - **No virality scoring model in v0.1.0.** Clip scores are heuristic
   (hook, complete thought, pace, energy). Do not claim a "viral score".
-- **No face-tracking reframe in v0.1.0.** Reframe is center-crop to 9:16.
+- **Speaker-focus (face tracking) is a feature since v0.1.16** (see §8
+  and `docs/speaker-focus-design.md`). The old v0.1.0 ban on
+  face-tracking reframe was lifted in v0.1.16. The crop follows the
+  speaking person (YuNet face detection, mouth-motion matching);
+  when no faces are found it falls back to the static center-crop.
 - **No copyrighted test material.** Test videos must be generated locally
   (e.g. with ffmpeg `testsrc` + tone) or be public-domain/CC0. Never download
   a random YouTube video "just to test".
@@ -55,6 +59,7 @@ Three ways to use it, plus the relay:
 | Language | TypeScript 5.6, Node.js **>= 20**, ESM (`"type": "module"`) | One language for CLI + MCP + web later |
 | MCP | `@modelcontextprotocol/sdk` ^1.17.0, stdio + Streamable HTTP transports | Official SDK; agents connect over stdio locally, or over HTTPS via a tunnel (v0.1.13, Bearer token) |
 | Video | **ffmpeg** via subprocess (never a native binding) | Available everywhere, scriptable |
+| Face detection | **OpenCV (cv2)** via `python/faces.py` (subprocess, YuNet DNN detector) | Free, local, CPU-fast; no native binding. The YuNet ONNX model (~230 KB) downloads on first use from the official OpenCV Zoo into the standard cache dir (same pattern as the Whisper model). Haar is NOT used: `CascadeClassifier` does not exist in the opencv 5.x pip builds. |
 | Transcription | **faster-whisper** via `python/transcribe.py` (subprocess), **whisper.cpp** binary via `src/transcribe.ts` (subprocess) | Free, local, word-timed; no API key. Auto-select: faster-whisper → whisper.cpp → no-transcriber fallback. Override: `LUMIA_TRANSCRIBER=faster-whisper\|whisper-cpp\|none`. The faster-whisper python is resolved from candidates, in order: project venv python (`.venv/bin/python`) → `python` on PATH (uv-managed) → `python3` on PATH; the first one where `import faster_whisper` succeeds wins, and the transcript records which one ran (`sourceDetail: "faster-whisper via ..."`). When the faster-whisper model is already cached, transcription runs with `HF_HUB_OFFLINE=1` so the HuggingFace revision check never stalls on a slow proxy (proven: 1m57s → ~10s on the VM); when not cached yet, offline mode stays off so the first download works |
 | Download | **yt-dlp** via subprocess | YouTube, Twitch, Kick, other streaming sites |
 | Runtime deps | Only `@modelcontextprotocol/sdk` | Everything else is Node built-ins + subprocesses |
@@ -97,6 +102,9 @@ lumiaclip/
 │   ├── subtitles.ts     # Subtitle-first captions: existing subtitles,
 │   │                    # lrclib lyrics aligned to Whisper timing, then Whisper
 │   ├── transcribe.ts    # Whisper wrapper (calls python/transcribe.py)
+│   ├── faces.ts         # Speaker-focus (v0.1.16): YuNet face detection
+│   │                    # + tracking, mouth-motion speaker matching,
+│   │                    # animated crop path (see docs/speaker-focus-design.md)
 │   ├── analyze.ts       # Moment scoring + picking, uniform split
 │   ├── clip.ts          # ffmpeg cut/reframe/captions/thumbnails
 │   ├── metadata.ts      # Title, description, SEO tags
@@ -107,7 +115,8 @@ lumiaclip/
 │   ├── style.ts         # Terminal panels, colours, progress bar
 │   └── util.ts          # Small shared helpers
 ├── python/
-│   └── transcribe.py    # faster-whisper entry point (word-timed JSON out)
+│   ├── transcribe.py    # faster-whisper entry point (word-timed JSON out)
+│   └── faces.py         # YuNet face detection + tracking + mouth motion (v0.1.16)
 ├── scripts/
 │   └── setup.sh         # One setup script for all platforms: toolchain + backend pick; picks the package manager by OS (pkg only in Termux, never as root; apt-get on Debian/Ubuntu; brew on macOS) with fallback to the next manager
 ├── test/
@@ -115,7 +124,8 @@ lumiaclip/
 │   └── pty-drive.py     # PTY driver for the interactive CLI (see §14, item 5)
 └── docs/
     ├── DESIGN.md        # Web UI design direction (v0.2.0, reference only)
-    └── relay-design.md  # Agent Relay design + Phase 1 build status (as built)
+    ├── relay-design.md  # Agent Relay design + Phase 1 build status (as built)
+    └── speaker-focus-design.md # Speaker-focus design + build notes (v0.1.16)
 ```
 
 **File rules:**
@@ -169,6 +179,7 @@ Config file: `~/.config/lumiaclip/config.json`. Created on first run.
 | `parallelJobs` | `1` | How many clips render at once (see warning below) |
 | `captionStyle` | `"highlight"` | Caption preset: `highlight`, `neon`, `pop`, `classic`, `minimal` |
 | `captionOffsetMs` | `0` | Caption timing shift in ms (-500 to 500) |
+| `speakerFocus` | `true` | Speaker-focus on by default (v0.1.16): the 9:16 crop follows the speaking person (YuNet face detection + mouth-motion matching). Toggle in Settings (option 10) or `--speaker-focus on\|off`. When no faces are found the clip falls back to the static center-crop and records a warning in `result.json`. |
 | `relayToken` | *(none)* | Agent Relay token (v0.1.12, opt-in). Random hex, set once; the phone's mailbox server requires it as `Authorization: Bearer <token>`. Never commit it, never print it. The VM copy lives at `~/lumiaclip-relay/token` (mode 600). There is no `relayUrl` key: the phone never connects to the VM (the VM cannot receive inbound connections), so the URL is not configurable. |
 | `mcpHttpPort` | `8788` | MCP-over-HTTP port (v0.1.13). The `lumiaclip-mcp-http` server listens on 127.0.0.1 only, on this port. |
 | `mcpHttpToken` | *(none)* | MCP-over-HTTP bearer token (v0.1.13). Generated on first start of `lumiaclip-mcp-http` when missing (random hex); the remote client must present it as `Authorization: Bearer <token>` on every request. Never commit it, never print it. The config file itself is mode 600. |
@@ -218,9 +229,20 @@ Stages, in order, persisted to disk after every stage and every clip
 (`pipeline.ts` — job state machine):
 
 ```
-download → transcribe → analyse → clip → complete
-                                  ↘ failed (resume from here)
+download → transcribe → faces → analyse → clip → complete
+                                        ↘ failed (resume from here)
 ```
+
+The `faces` stage (v0.1.16) runs after transcribe: YuNet face
+detection + tracking (once per video, cached in `faces.json` in the
+project folder), then speaker matching in `analyse` (mouth-motion
+per speech turn). `result.json` records `speakerFocus` (on/off) and
+`transcriber` (the backend that actually ran: `faster-whisper` or
+`whisper-cpp` — never `None`). A run interrupted during the
+**download** stage can resume: `findResumableRun()` skips runs with
+an empty/missing `localFile`, and `resumePipeline()` re-runs the
+download stage when `localFile` is missing instead of failing with
+"the source video is gone".
 
 **Progress is per-stage 0-100** (`progressBar()` in `src/util.ts`,
 `printProgress()` in `src/pipeline.ts`): the bar always shows the
@@ -267,10 +289,20 @@ segment timestamps (`createWhisperProgressReporter()` in
    PyAV wheel) → `python3` on PATH; the first one where
    `import faster_whisper` succeeds wins, and the transcript records
    which one ran (`sourceDetail: "faster-whisper via ..."`).
-   `lumia doctor` has an OpenCV row (optional capability — face
-   tracking is a future feature, its absence never fails the run).
+   `lumia doctor` has an OpenCV row: OK with the cv2 version when
+   present (speaker-focus needs it), MISSING as an optional
+   capability when absent — its absence never fails the doctor run
+   or the pipeline (clips fall back to center-crop).
+   `lumia doctor` counts faster-whisper MISSING as optional (not a
+   failure) when whisper.cpp is present and selected — either backend
+   is enough. The whisper.cpp path writes `transcript.json` too
+   (same shape as the faster-whisper file), not only
+   `whisper-cpp-out.json`.
    The whisper.cpp tiny model (`ggml-tiny.bin`) downloads on first use
    from the official HuggingFace ggml repo into the standard cache dir.
+   The YuNet face-detection model (`face_detection_yunet_2023mar.onnx`,
+   ~230 KB) downloads on first use from the official OpenCV Zoo into
+   the same cache dir (`~/.cache/lumiaclip/models/`).
    Override with `LUMIA_TRANSCRIBER=faster-whisper|whisper-cpp|none`.
    Output: word-timed transcript segments with `Transcript.source`
    (`"subtitles"` | `"lyrics"` | `"whisper"` | `"none"`) and
@@ -284,8 +316,21 @@ segment timestamps (`createWhisperProgressReporter()` in
    clip-worthiness: hook (first 3 s), complete thought, pace, energy. Pick
    the best **non-overlapping** moments of the target length. Also compute a
    **hook score** (first 3 seconds of each clip) shown next to the clip score.
-4. **clip** — `clip.ts: buildClip()`. ffmpeg: center-crop to 9:16, burn in
+4. **clip** — `clip.ts: buildClip()`. ffmpeg: crop to 9:16, burn in
    word-timed captions (when a transcript exists), write `.srt` alongside.
+   **Speaker-focus (v0.1.16):** when on and faces were found, the crop
+   is an animated expression over time (`crop=w=W:h=H:x='if(...)':y=Y`
+   — named options are required, a positional `:0` after `x=` is
+   rejected by ffmpeg; the expression is single-quoted so its commas
+   reach the evaluator intact, do NOT backslash-escape them), following
+   the speaking person's face with a smoothed path (keyframes every
+   0.5 s, ~0.4 s ramp on speaker change). When speaker-focus is off
+   or no faces were found, the crop is the static center-crop.
+   `buildClip()` also accepts agent overrides `titleOverride` /
+   `descriptionOverride` / `tagsOverride` (like the chat "change the
+   title" command); overrides are recorded on the `ClipAsset` and
+   carried forward by `rebuildClip()` so a later rebuild (e.g. a
+   caption change) does not wipe a custom description or title.
    Clips are built into a **staging area first**; they are only exported
    after the user confirms in the preview step (interactive CLI). Direct
    mode and MCP export everything without the preview step.
@@ -449,7 +494,7 @@ Interactive menu (`lumia`, no args). Menu items, in order:
 3. **Chat with Lumia Agent** — in-CLI chat (see §11).
 4. **Change Language** — program language, English default.
 5. **Settings** — defaults, output folder, parallel jobs (with warning),
-   caption style.
+   caption style, **speaker-focus on/off (option 10, v0.1.16)**.
 6. **Help** — what LumiaClip does, each menu item, direct-mode examples.
 7. **Connect AI Agent** — prints the exact MCP config for Claude/Cursor/
    other agents plus the VM install steps (clone repo → `npm install` →
@@ -466,6 +511,7 @@ lumia clip <input...> [--platform tiktok|shorts|reels|custom]
                       [--lang en|id]
                       [--length N]
                       [--caption-style highlight|classic|pop|neon|minimal]
+                      [--speaker-focus on|off]
 ```
 
 Multiple inputs = queue (processed in order). Direct mode is
@@ -518,6 +564,16 @@ instruct. Supported intents (English and Indonesian):
   at the new length (10–300 s).
 - `"change the title of clip N to X"` / `"ganti judul klip N jadi X"` →
   new title + regenerated thumbnail.
+- `"change the description of clip N to X"` / `"ganti deskripsi klip N
+  jadi X"` → new description (v0.1.16).
+- `"change the tags of clip N to a, b, c"` / `"ganti tag klip N jadi
+  a, b, c"` → new tags, comma-separated, max 12 (v0.1.16).
+- `"focus on the left/right person (for clip N)"` / `"fokus ke orang
+  kiri/kanan (buat klip N)"` → re-render clip N following that face
+  (v0.1.16; needs 2 faces in `faces.json`).
+- `"turn speaker-focus on/off (for clip N)"` / `"nyalain/matiin
+  speaker-focus (buat klip N)"` → re-render with the animated crop or
+  the static center-crop (v0.1.16).
 - `"regenerate the thumbnail (of clip N)"` / `"buat ulang thumbnail"` →
   rebuild the clip (thumbnail regenerated).
 - `"preview clip N"` / `"preview klip N"` → large frame preview of that clip.
@@ -556,7 +612,7 @@ Full design + build status: `docs/relay-design.md`.
 ## 12. MCP server (exact tool list)
 
 Server name `lumiaclip`, version = `VERSION` in `config.ts` (currently
-`0.1.15`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
+`0.1.16`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
 Seven tools, in `src/mcp.ts`:
 
 | Tool | Purpose |
@@ -564,10 +620,10 @@ Seven tools, in `src/mcp.ts`:
 | `download_video` | Resolve a file path or social link (yt-dlp) → local file path. Params: `input` |
 | `transcribe_video` | Subtitle-first transcript: existing subtitles, then lrclib lyrics for music, then local Whisper (faster-whisper or whisper.cpp, auto-selected) → word-timed transcript; empty + `fromWhisper=false` fallback when unavailable. Params: `file`, `language?` (`en`/`id`/`auto`, default `auto`) |
 | `analyse_moments` | Score transcript segments, pick best non-overlapping moments. Params: `transcript`, `targetLength` (default 30), `maxClips` (default 5) |
-| `cut_clips` | Cut vertical 9:16 clips for given moments, captions burned in. Params: `file`, `moments`, `transcript?`, `platform?` (default `tiktok`), `language?` (default `en`), `captionStyle?` (preset id) |
+| `cut_clips` | Cut vertical 9:16 clips for given moments, captions burned in. Params: `file`, `moments`, `transcript?`, `platform?` (default `tiktok`), `language?` (default `en`), `captionStyle?` (preset id), `speakerFocus?` (default `true`, v0.1.16 — animated crop follows the speaker; `false` = static center-crop) |
 | `clip_assets` | Title, description, SEO tags, thumbnail for one clip. Params: `file`, `atSeconds`, `text`, `language?` (default `en`), `platform?` (default `tiktok`), `outputPath` |
 | `list_results` | List saved projects/results (newest first, via `listProjects()` — includes finished projects renamed to their title slug). Params: `limit?` (default 5) |
-| `clip_video` | End-to-end: input → finished clips (all stages in one call). Params: `input`, `platform?`, `mode?`, `language?`, `captionStyle?` |
+| `clip_video` | End-to-end: input → finished clips (all stages in one call). Params: `input`, `platform?`, `mode?`, `language?`, `captionStyle?`, `speakerFocus?` (default `true`, v0.1.16) |
 
 **MCP rules:** tools return structured data, never a bare file dump. Every
 tool that can fail returns the fallback + a plain-language error, same as
@@ -604,12 +660,18 @@ two transports can never drift apart. Entry
   is the remote side's job, not this repo's: the server only ever
   listens on loopback.
 
-## 13. Releases (Cantarella style — one feature, one commit)
+## 13. Releases (many features per release — Arief, 2026-12-05)
 
-- **One feature per commit, one feature per release step.** Never dump
-  many features in one commit. Commit messages are short and state the
-  feature (e.g. `v0.1.0 CLI + pipeline + MCP server: ...`).
-- Every release updates `CHANGELOG.md` with an entry for that version.
+- **Bundle many features per release.** One feature per release wastes
+  tokens (Arief, 2026-12-05 21:01 WIB: "Mulai sekarang langsung gas
+  aja banyak fitur per rilis, boncos token kalo satu²"). v0.1.16 is
+  the first multi-feature release (speaker-focus + resume fix +
+  description/tag override + doctor warts). One commit + one tag per
+  release. Commit messages are short and list the features
+  (e.g. `v0.1.16: speaker-focus + resume fix + description/tag override
+  + doctor warts`).
+- Every release updates `CHANGELOG.md` with an entry for that version,
+  listing ALL features in the release.
 - Versioning: `0.1.0` (MVP) → `0.2.0` (web UI) → `1.0.0` when the CLI +
   MCP + web UI are all stable. Patch bumps for fixes only.
 - Before a release: `npm run build` clean, `npm test` green, and an

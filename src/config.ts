@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LumiaConfig, PlatformId, PlatformPreset } from "./types.js";
 
-export const VERSION = "0.1.15";
+export const VERSION = "0.1.16";
 
 /** Where finished clips live, by platform. The setup script creates this
  *  folder during install; the user can change it in Settings.
@@ -91,6 +91,9 @@ export function defaultConfig(): LumiaConfig {
     parallelJobs: 1,
     captionStyle: "highlight",
     captionOffsetMs: 0,
+    // Speaker-focus (face tracking) is ON by default (Arief, 2026-12-05:
+    // a clipper-world must-have); toggle it in Settings.
+    speakerFocus: true,
     mcpHttpPort: 8788,
   };
 }

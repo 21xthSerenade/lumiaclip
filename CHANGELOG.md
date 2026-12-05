@@ -3,6 +3,89 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.16] - 2026-12-05
+
+**First multi-feature release** (Arief, 2026-12-05 21:01 WIB: one
+feature per release wastes tokens — bundle many per release from now
+on). AGENTS.md §13 updated to the new rule.
+
+### Added
+- **Speaker-focus (face tracking)** (`src/faces.ts`,
+  `python/faces.py`, `docs/speaker-focus-design.md`): the 9:16 crop
+  follows the speaking person in 2-person videos (podcast,
+  interview). New pipeline stage `faces` (runs after transcribe,
+  cached in `faces.json` per project): YuNet face detection +
+  tracking (2 fps sampling, greedy nearest-centre tracks, keeps the
+  2 most persistent tracks) and mouth-motion matching per speech
+  turn (mean frame difference in the mouth region) with a confidence
+  score (winning turn-time / total turn-time). The crop is an
+  animated ffmpeg expression (`crop=w=W:h=H:x='if(...)':y=Y`,
+  keyframes every 0.5 s, smoothed, ~0.4 s ramp on speaker change)
+  and is stored per clip as `cropPath`. **Default ON** (Arief:
+  "hal wajib di dunia clipper"), with a Settings toggle (option
+  10), a `--speaker-focus on|off` direct-mode flag, chat intents
+  ("focus on the left/right person", "turn speaker-focus on/off for
+  clip N"), and an MCP param `speakerFocus` on `cut_clips` /
+  `clip_video` (**default true**). When no faces are found (or
+  OpenCV is missing) the clip falls back to the static center-crop
+  and records a warning in `result.json`. The AGENTS.md §2
+  no-face-tracking rule is lifted in this commit.
+  - **YuNet, not Haar.** The design said Haar first, but
+    `cv2.CascadeClassifier` does not exist in the opencv 5.x pip
+    builds (no `objdetect` module), so Haar cannot run at all.
+    YuNet (`cv2.FaceDetectorYN`, ONNX model ~230 KB from the
+    official OpenCV Zoo, downloaded once into
+    `~/.cache/lumiaclip/models/`) is used instead — more accurate
+    than Haar and still CPU-fast (measured: 7 s for a 60 s video on
+    the VM). Recorded in `docs/speaker-focus-design.md` §10.
+  - **Verified on the VM** (2-person test video: two CC interview
+    clips side-by-side, 60 s): 2 tracks detected (left avgX 321,
+    right avgX 999), mouth-motion mean 16.9 vs 10.0, the rendered
+    clip's speaker face sits dead-center (x=366/367 of 720) at
+    both 5 s and 25 s. **Not yet proven:** a real 2-person
+    conversation where the speaker actually alternates (the test
+    video's audio is one person only, so the matcher never had to
+    switch) — phone acceptance on a real 2-person video is still
+    needed.
+- **Description/tag override for clips** (`src/clip.ts`,
+  `src/pipeline.ts`, `src/chat.ts`): `buildClip()` now takes
+  `descriptionOverride` + `tagsOverride` (like the existing
+  `titleOverride`), and the chat gains "change the description of
+  clip N to X" / "change the tags of clip N to a, b, c" (EN + ID).
+  Overrides are recorded on the `ClipAsset`
+  (`titleOverride`/`descriptionOverride`/`tagsOverride`) and
+  carried forward by `rebuildClip()`, so a later rebuild (e.g. a
+  caption change) no longer wipes a custom description or title —
+  that bug was found by testing in this release.
+- **Doctor + transcript warts fixed** (`src/doctor.ts`,
+  `src/transcribe.ts`, `src/pipeline.ts`): (a) doctor counts
+  faster-whisper MISSING as optional (not a failure) when
+  whisper.cpp is present and selected; (b) the whisper.cpp path
+  now writes `transcript.json` too (same shape as the
+  faster-whisper file), not only `whisper-cpp-out.json`;
+  (c) `result.json` records the actual backend used
+  (`transcriber: "faster-whisper"` / `"whisper-cpp"`) instead of
+  `None`. All three verified: doctor exits 0 with faster-whisper
+  hidden, a whisper-cpp run writes `transcript.json` (11 segments)
+  and `result.json` says `"whisper-cpp"`.
+
+### Fixed
+- **Resume dead-end after a download-stage interruption**
+  (`src/pipeline.ts`): `findResumableRun()` now skips runs with an
+  empty/missing `localFile` (they can never resume), and
+  `resumePipeline()` re-runs the download stage when `localFile` is
+  missing instead of failing with "Cannot resume: the source video
+  is gone ()". Runs that do have a `localFile` still resume from
+  the failed clip as before (verified: a run that failed at the
+  clip stage resumed and completed with 1 clip).
+
+### Fixed (found while building this release)
+- **Animated crop filter rejected by ffmpeg** (`src/faces.ts`):
+  `crop=405:720:x='...':0` fails ("No option name near '0'") —
+  once the x value uses the `x=` form, the y value must be named
+  too. Now `crop=w=405:h=720:x='...':y=0`. The expression stays
+  single-quoted (commas are literal inside quotes).
+
 ## [0.1.15] - 2026-12-05
 
 ### Added

@@ -314,7 +314,7 @@ captions, titles, descriptions, SEO tags, and thumbnails.
   right, terminal/log strip bottom; very dark blue-black background
   (`#06070B`-ish), white/grey text, teal accent `#64BACE`. Chat integrated in
   the console, not a popup.
-- Later: virality scoring, face-tracking reframe, auto-posting.
+- Later: virality scoring, auto-posting.
 
 ## License
 

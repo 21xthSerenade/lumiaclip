@@ -30,9 +30,10 @@ import { pickMoments, uniformSplit } from "./analyze.js";
 import { buildClip } from "./clip.js";
 import { loadConfig, platformById, VERSION } from "./config.js";
 import { resolveInput } from "./download.js";
+import { buildCropPath, cropFilterFor, detectFaces } from "./faces.js";
 import { listProjects, runPipeline } from "./pipeline.js";
 import { obtainTranscript } from "./subtitles.js";
-import type { ClipAsset, Moment, RunResult, Transcript } from "./types.js";
+import type { ClipAsset, FaceData, Moment, RunResult, Transcript } from "./types.js";
 import { probeDuration } from "./util.js";
 import { makeDescription, makeTags, makeTitle } from "./metadata.js";
 import { makeThumbnail } from "./clip.js";
@@ -161,8 +162,9 @@ export function createMcpServer(): McpServer {
       platform: z.string().optional().describe("Target platform id: tiktok, shorts, reels, custom (default tiktok)"),
       language: z.string().optional().describe("Content language for titles/tags: en or id (default en)"),
       captionStyle: z.enum(["highlight", "classic", "pop", "neon", "minimal"]).optional().describe("Caption style preset: highlight = word-by-word TikTok style (default), classic = bottom captions, pop = one big word at a time, neon = cyan word-by-word, minimal = small subtle bottom"),
+      speakerFocus: z.boolean().optional().describe("Speaker-focus (face tracking, v0.1.16): the 9:16 crop follows the person who is speaking instead of a static center-crop. Default true (config setting); false uses the static center-crop. Faces are detected once per video (OpenCV, cached); when no faces are found it falls back to center-crop."),
     },
-    async ({ file, moments, transcript, platform, language, captionStyle }) => {
+    async ({ file, moments, transcript, platform, language, captionStyle, speakerFocus }) => {
       try {
         const cfg = loadConfig();
         const outDir = join(cfg.outputDir, `mcp-${Date.now()}`);
@@ -170,6 +172,14 @@ export function createMcpServer(): McpServer {
         const t: Transcript = transcript
           ? { language: transcript.language, duration: transcript.duration, fromWhisper: true, source: "whisper", segments: transcript.segments.map((s) => ({ ...s, words: s.words ?? [] })) }
           : { language: language ?? "en", duration: 0, fromWhisper: false, source: "none", segments: [] };
+        // Speaker-focus (v0.1.16): detect faces once for this video
+        // (cached as faces.json in the output dir) and follow the
+        // speaker per clip. No faces / no OpenCV → center-crop fallback.
+        const speakerFocusOn = speakerFocus ?? cfg.speakerFocus ?? true;
+        let faces: FaceData | null = null;
+        if (speakerFocusOn) {
+          faces = await detectFaces(file, outDir);
+        }
         const clips: ClipAsset[] = [];
         for (let i = 0; i < moments.length; i++) {
           const m: Moment = {
@@ -179,6 +189,14 @@ export function createMcpServer(): McpServer {
             reasons: [],
             text: moments[i].text ?? "",
           };
+          let cropFilter: string | undefined;
+          let speakerFocusInfo = null;
+          if (faces) {
+            speakerFocusInfo = buildCropPath(faces, t, m.start, m.end);
+            if (speakerFocusInfo) {
+              cropFilter = cropFilterFor(speakerFocusInfo, faces.width, faces.height);
+            }
+          }
           clips.push(await buildClip(m, i, {
             sourceFile: file,
             transcript: t,
@@ -188,6 +206,8 @@ export function createMcpServer(): McpServer {
             clipPrefix: "clip",
             captionStyle: captionStyle ?? loadConfig().captionStyle ?? "highlight",
             captionOffsetMs: loadConfig().captionOffsetMs ?? 0,
+            cropFilter,
+            speakerFocusInfo,
           }));
         }
         return text(JSON.stringify(clips, null, 2));
@@ -247,8 +267,9 @@ export function createMcpServer(): McpServer {
       mode: z.enum(["auto", "30", "60", "mixed"]).optional().describe("Clip mode: auto (AI decides), 30, 60, or mixed 30s+60s (default auto)"),
       language: z.string().optional().describe("Content language: en or id (default en)"),
       captionStyle: z.enum(["highlight", "classic", "pop", "neon", "minimal"]).optional().describe("Caption style preset: highlight = word-by-word TikTok style (default), classic = bottom captions, pop = one big word at a time, neon = cyan word-by-word, minimal = small subtle bottom"),
+      speakerFocus: z.boolean().optional().describe("Speaker-focus (face tracking, v0.1.16): the 9:16 crop follows the person who is speaking instead of a static center-crop. Default true (config setting); false uses the static center-crop. Faces are detected once per video (OpenCV, cached); when no faces are found it falls back to center-crop."),
     },
-    async ({ input, platform, mode, language, captionStyle }) => {
+    async ({ input, platform, mode, language, captionStyle, speakerFocus }) => {
       try {
         const cfg = loadConfig();
         const result = await runPipeline({
@@ -261,6 +282,7 @@ export function createMcpServer(): McpServer {
           parallelJobs: cfg.parallelJobs,
           captionStyle: captionStyle ?? cfg.captionStyle ?? "highlight",
           captionOffsetMs: cfg.captionOffsetMs ?? 0,
+          speakerFocus: speakerFocus ?? cfg.speakerFocus ?? true,
         });
         return text(JSON.stringify(result, null, 2));
       } catch (e) {

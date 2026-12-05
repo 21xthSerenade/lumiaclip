@@ -264,6 +264,7 @@ async function clipFlow(
     `  Mode:     ${mode}${length ? ` (${length}s)` : ""}`,
     `  Language: ${contentLanguage}`,
     `  Captions: ${cfg.captionStyle ?? "highlight"} (lower-middle band, clear of faces + bottom bar)`,
+    `  Speaker-focus: ${(cfg.speakerFocus ?? true) ? "on (crop follows the speaker)" : "off (static center-crop)"}`,
     `  Output:   ${cfg.outputDir}`,
   ])}`);
   const go = await ask(rl, "Run? [Y/n]: ");
@@ -305,6 +306,7 @@ async function clipFlow(
         parallelJobs: cfg.parallelJobs,
         captionStyle: cfg.captionStyle ?? "highlight",
         captionOffsetMs: cfg.captionOffsetMs ?? 0,
+        speakerFocus: cfg.speakerFocus ?? true,
         resumeDir,
         onProgress: (stage, done, total) => printProgress(stage, done, total),
       });
@@ -362,11 +364,12 @@ async function settingsMenu(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
       `  7. Parallel jobs:         ${cfg.parallelJobs} clip${cfg.parallelJobs > 1 ? "s" : ""} at a time`,
       `  8. Caption style:         ${cfg.captionStyle ?? "highlight"} (${CAPTION_PRESET_LIST.map((p) => p.id).join(", ")})`,
       `  9. Caption offset:        ${cfg.captionOffsetMs ?? 0} ms (-500 to 500, 0 = no shift)`,
-      `  10. Back`,
+      `  10. Speaker-focus:        ${(cfg.speakerFocus ?? true) ? "on (crop follows the speaker)" : "off (static center-crop)"}`,
+      `  11. Back`,
     ])}`);
-    const raw = await ask(rl, `${t(lang, "promptChoice")} [1-10]: `);
+    const raw = await ask(rl, `${t(lang, "promptChoice")} [1-11]: `);
     const choice = parseInt(raw, 10);
-    if (choice === 10 || Number.isNaN(choice)) return cfg;
+    if (choice === 11 || Number.isNaN(choice)) return cfg;
     let next = { ...cfg };
     if (choice === 1) {
       const ids = Object.keys(PLATFORMS) as PlatformId[];
@@ -407,6 +410,14 @@ async function settingsMenu(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
       const rawMs = await ask(rl, "Caption offset in ms (-500 to 500, 0 = no shift): ");
       const n = parseInt(rawMs, 10);
       if (Number.isFinite(n) && n >= -500 && n <= 500) next.captionOffsetMs = n;
+    } else if (choice === 10) {
+      // Speaker-focus (face tracking): on by default; off falls back to
+      // the static center-crop. Saved to the config, used as the default
+      // for every run (a single run can still override it with
+      // --speaker-focus on|off).
+      const n = await pickNumber(rl, "Speaker-focus (crop follows the speaker)", ["On (default)", "Off (static center-crop)"]);
+      if (n === 1) next.speakerFocus = true;
+      else if (n === 2) next.speakerFocus = false;
     } else {
       console.log(fail(t(lang, "invalidChoice")));
       continue;
@@ -647,10 +658,12 @@ export interface DirectArgs {
   length?: number;
   lang: ContentLanguage;
   captionStyle?: CaptionStyle;
+  /** Speaker-focus on/off for this run (default: config setting). */
+  speakerFocus?: boolean;
 }
 
 export function parseDirectArgs(argv: string[]): DirectArgs | null {
-  // lumia clip <input...> [--platform tiktok] [--mode auto|30|60|mixed] [--lang en|id] [--caption-style highlight|classic]
+  // lumia clip <input...> [--platform tiktok] [--mode auto|30|60|mixed] [--lang en|id] [--caption-style highlight|classic] [--speaker-focus on|off]
   if (argv[0] !== "clip" || argv.length < 2) return null;
   const out: DirectArgs = { inputs: [], platform: "tiktok", mode: "auto", lang: "en" };
   let i = 1;
@@ -664,7 +677,11 @@ export function parseDirectArgs(argv: string[]): DirectArgs | null {
     else if (a === "--mode" && argv[i + 1]) out.mode = argv[++i] as ClipMode;
     else if (a === "--lang" && argv[i + 1]) out.lang = argv[++i] as ContentLanguage;
     else if (a === "--length" && argv[i + 1]) out.length = parseInt(argv[++i], 10);
-    else if (a === "--caption-style" && argv[i + 1]) {
+    else if (a === "--speaker-focus" && argv[i + 1]) {
+      const v = argv[++i].toLowerCase();
+      if (v === "on" || v === "true" || v === "1") out.speakerFocus = true;
+      else if (v === "off" || v === "false" || v === "0") out.speakerFocus = false;
+    } else if (a === "--caption-style" && argv[i + 1]) {
       const s = argv[++i];
       if (CAPTION_PRESET_LIST.some((p) => p.id === s)) out.captionStyle = s as CaptionStyle;
     }
@@ -686,6 +703,7 @@ export async function runDirect(args: DirectArgs): Promise<number> {
       parallelJobs: cfg.parallelJobs,
       captionStyle: args.captionStyle ?? cfg.captionStyle ?? "highlight",
       captionOffsetMs: cfg.captionOffsetMs ?? 0,
+      speakerFocus: args.speakerFocus ?? cfg.speakerFocus ?? true,
       onProgress: (stage, done, total) => printProgress(stage, done, total),
     });
     for (const run of runs) {

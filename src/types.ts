@@ -41,6 +41,10 @@ export interface LumiaConfig {
   captionStyle: CaptionStyle;
   /** Caption timing shift in milliseconds (-500 to 500, default 0). */
   captionOffsetMs: number;
+  /** Speaker-focus (face tracking, v0.1.16): the 9:16 crop follows the
+   * person who is speaking. Default ON (a clipper-world must-have);
+   * toggle in Settings. When off, clips use the static center-crop. */
+  speakerFocus?: boolean;
   /** Agent Relay (v0.1.12): bearer token for the phone's mailbox
    * server. The VM presents it when polling/posting replies.
    * Never printed, never committed. Empty = relay not configured.
@@ -95,6 +99,53 @@ export interface Moment {
   text: string;
 }
 
+/** One detected face track (speaker-focus, v0.1.16). Coordinates are in
+ * source-video pixels; `samples` is one entry per sampled frame (2 fps). */
+export interface FaceTrack {
+  /** Stable track id within one video (0 = left-most face). */
+  id: number;
+  samples: Array<{ t: number; x: number; y: number; w: number; h: number }>;
+  /** Seconds the face was seen, first to last. */
+  firstSeen: number;
+  lastSeen: number;
+  /** Average face-centre x (px) — used to tell "left" from "right". */
+  avgX: number;
+}
+
+/** Face detection result for one video (cached as faces.json in the
+ * project folder). `mouthMotion` is one entry per sampled frame per
+ * track: mean absolute frame difference in the mouth region, i.e. how
+ * much that mouth moved since the previous sample. */
+export interface FaceData {
+  source: string;
+  width: number;
+  height: number;
+  /** Sample rate of the detection pass (frames per second). */
+  sampleFps: number;
+  tracks: FaceTrack[];
+  mouthMotion: Array<{ t: number; track: number; motion: number }>;
+}
+
+/** One point of the animated crop path: at clip-time `t` (seconds), the
+ * 9:16 crop window's left edge is at source-pixel `x`. */
+export interface CropKeyframe {
+  t: number;
+  x: number;
+}
+
+/** Speaker-focus result for one clip. */
+export interface SpeakerFocusInfo {
+  /** Which face track the crop follows (null = no faces / fallback). */
+  focusTrack: number | null;
+  /** 0-1: share of the clip's speech turns the focus track won. Low
+   * confidence means the matcher was unsure — the user can override. */
+  confidence: number;
+  /** Animated crop path (clip-time seconds → crop left edge in px). */
+  cropPath: CropKeyframe[];
+  /** Fixed crop top edge in source px (faces stay above the captions). */
+  cropY: number;
+}
+
 export interface ClipAsset {
   index: number;
   file: string;
@@ -124,6 +175,21 @@ export interface ClipAsset {
   thumbnailAlt: string;
   /** Which thumbnail the user chose: 1 (middle frame, default) or 2 (early frame). */
   thumbnailChoice: 1 | 2;
+  /** Speaker-focus (v0.1.16): which face track the crop follows, or
+   * null when the clip fell back to the static center-crop. */
+  focusTrack?: number | null;
+  /** Speaker-focus confidence 0-1 (share of speech turns the focus
+   * track won); absent when speaker-focus was off or no faces found. */
+  speakerConfidence?: number;
+  /** Speaker-focus crop path (clip-time seconds → crop left edge px);
+   * absent when the clip used the static center-crop. */
+  cropPath?: CropKeyframe[];
+  /** Agent overrides (v0.1.16): a title/description/tags set by the
+   * agent (chat / relay / MCP) is recorded here so the next rebuild of
+   * this clip keeps it instead of regenerating from the transcript. */
+  titleOverride?: string;
+  descriptionOverride?: string;
+  tagsOverride?: string[];
 }
 
 export interface RunResult {
@@ -147,6 +213,13 @@ export interface RunResult {
   status?: "incomplete" | "complete";
   /** Project folder name (slug from the clip titles), once named. */
   projectName?: string;
+  /** What produced the transcript: "faster-whisper" | "whisper-cpp" |
+   * "none" when Whisper ran (or failed), else the winning source
+   * ("subtitles" | "lyrics"). Recorded so result.json never reads as
+   * "no transcriber" when a backend actually ran (v0.1.16 wart fix). */
+  transcriber?: string;
+  /** True when speaker-focus (face tracking) was on for this run. */
+  speakerFocus?: boolean;
 }
 
 export interface LumiaError extends Error {

@@ -16,6 +16,10 @@
 //   "use the second-best moment (for clip N)" / "pakai momen terbaik kedua"
 //   "make clip N 60 seconds" / "klip 2 jadi 60 detik"
 //   "change the title of clip N to ..." / "ganti judul klip 2 jadi ..."
+//   "change the description of clip N to ..." / "ganti deskripsi klip 2 jadi ..."
+//   "change the tags of clip N to a, b, c" / "ganti tag klip 2 jadi ..."
+//   "focus on the left/right person (for clip N)" / "fokus ke orang kiri/kanan"
+//   "turn speaker-focus on/off for clip N" / "nyalain/matiin speaker-focus buat klip N"
 //   "regenerate the thumbnail (of clip N)" / "buat ulang thumbnail"
 //   "show clips" / "lihat klip"
 //   "export" / "export semua"  -> confirm all remaining clips
@@ -24,6 +28,7 @@
 
 import { pickMoments } from "./analyze.js";
 import { CAPTION_PRESETS } from "./clip.js";
+import { loadFaces } from "./faces.js";
 import { loadTranscript, rebuildClip, saveResult, swapThumbnail } from "./pipeline.js";
 import type { CaptionStyle, RunResult } from "./types.js";
 
@@ -43,6 +48,10 @@ const HELP_EN = [
   '  "use the second-best moment for clip 2"',
   '  "make clip 2 60 seconds"',
   '  "change the title of clip 1 to My New Title"',
+  '  "change the description of clip 1 to ..."',
+  '  "change the tags of clip 1 to a, b, c"',
+  '  "focus on the left person" / "focus on the right person (for clip 2)"',
+  '  "turn speaker-focus off for clip 2" / "turn speaker-focus on for clip 2"',
   '  "regenerate the thumbnail of clip 2"',
   '  "preview clip 1"',
   '  "show clips"',
@@ -58,6 +67,10 @@ const HELP_ID = [
   '  "pakai momen terbaik kedua untuk klip 2"',
   '  "klip 2 jadi 60 detik"',
   '  "ganti judul klip 1 jadi Judul Baru"',
+  '  "ganti deskripsi klip 1 jadi ..."',
+  '  "ganti tag klip 1 jadi a, b, c"',
+  '  "fokus ke orang kiri" / "fokus ke orang kanan (untuk klip 2)"',
+  '  "matiin speaker-focus buat klip 2" / "nyalain speaker-focus buat klip 2"',
   '  "buat ulang thumbnail klip 2"',
   '  "preview klip 1"',
   '  "lihat klip"',
@@ -217,6 +230,75 @@ export async function handleChatMessage(
     const rebuilt = await rebuildClip(result, n, { title: newTitle });
     return {
       text: id ? `Judul klip ${n} diganti jadi "${rebuilt.title}".` : `Clip ${n} title changed to "${rebuilt.title}".`,
+      changed: true,
+    };
+  }
+
+  // Change description: "change the description of clip 1 to X" /
+  // "ganti deskripsi klip 1 jadi X".
+  const descMatch = text.match(/(?:change the description of clip|ganti deskripsi klip)\s*(\d+)\s*(?:to|jadi)\s*(.+)/i);
+  if (descMatch) {
+    const n = parseInt(descMatch[1], 10);
+    const newDesc = descMatch[2].trim().replace(/^["']|["']$/g, "");
+    if (!newDesc) return { text: id ? "Deskripsi barunya apa?" : "What should the new description be?" };
+    const rebuilt = await rebuildClip(result, n, { description: newDesc });
+    return {
+      text: id ? `Deskripsi klip ${n} diganti.` : `Clip ${n} description changed.`,
+      changed: true,
+    };
+  }
+
+  // Change tags: "change the tags of clip 1 to a, b, c" /
+  // "ganti tag klip 1 jadi a, b, c" (comma-separated).
+  const tagsMatch = text.match(/(?:change the tags? of clip|ganti tag klip)\s*(\d+)\s*(?:to|jadi)\s*(.+)/i);
+  if (tagsMatch) {
+    const n = parseInt(tagsMatch[1], 10);
+    const tags = tagsMatch[2].split(",").map((t) => t.trim()).filter(Boolean).slice(0, 12);
+    if (tags.length === 0) return { text: id ? "Tag barunya apa?" : "What should the new tags be?" };
+    await rebuildClip(result, n, { tags });
+    return {
+      text: id ? `Tag klip ${n} diganti jadi: ${tags.join(", ")}.` : `Clip ${n} tags changed to: ${tags.join(", ")}.`,
+      changed: true,
+    };
+  }
+
+  // Focus on one person: "focus on the left/right person (for clip N)" /
+  // "fokus ke orang kiri/kanan (untuk klip N)". Left/right is resolved
+  // from the cached faces (avgX): the left-most track is "left".
+  const focusMatch = lower.match(/(?:focus on the|fokus ke orang)\s*(left|right|kiri|kanan)/);
+  if (focusMatch) {
+    const n = clipNum(lower) ?? 1;
+    const side = focusMatch[1] === "left" || focusMatch[1] === "kiri" ? "left" : "right";
+    const faces = loadFaces(result.outputDir, result.localFile);
+    if (!faces || faces.tracks.length < 2) {
+      return {
+        text: id
+          ? "Tidak ada 2 orang di video ini, jadi tidak bisa pilih kiri/kanan."
+          : "There are not 2 people in this video, so left/right cannot be picked.",
+      };
+    }
+    const sorted = [...faces.tracks].sort((a, b) => a.avgX - b.avgX);
+    const track = side === "left" ? sorted[0] : sorted[sorted.length - 1];
+    await rebuildClip(result, n, { speakerFocus: true, focusTrack: track.id });
+    return {
+      text: id
+        ? `Klip ${n} sekarang fokus ke orang ${side === "left" ? "kiri" : "kanan"}.`
+        : `Clip ${n} now focuses on the ${side} person.`,
+      changed: true,
+    };
+  }
+
+  // Speaker-focus on/off for one clip: "turn speaker-focus off for clip N" /
+  // "nyalain/matiin speaker-focus buat klip N".
+  const sfMatch = lower.match(/(?:turn speaker-focus|speaker-focus)\s*(on|off)|(nyalain|matiin)\s+speaker-focus/);
+  if (sfMatch) {
+    const n = clipNum(lower) ?? 1;
+    const on = sfMatch[1] === "on" || sfMatch[2] === "nyalain";
+    await rebuildClip(result, n, { speakerFocus: on });
+    return {
+      text: id
+        ? `Speaker-focus klip ${n} ${on ? "dinyalakan (crop ngikutin yang ngomong)" : "dimatikan (crop tengah biasa)"}.`
+        : `Speaker-focus for clip ${n} turned ${on ? "on (the crop follows the speaker)" : "off (static center-crop)"}.`,
       changed: true,
     };
   }

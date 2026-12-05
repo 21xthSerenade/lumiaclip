@@ -3,7 +3,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scoreHook } from "./analyze.js";
-import type { CaptionStyle, ClipAsset, Moment, Transcript } from "./types.js";
+import type { CaptionStyle, ClipAsset, Moment, SpeakerFocusInfo, Transcript } from "./types.js";
 import { formatSeconds, isNonSpeech, probeSize, runCmd } from "./util.js";
 import { makeDescription, makeTags, makeTitle } from "./metadata.js";
 
@@ -329,6 +329,8 @@ function escapeDrawtext(text: string): string {
 /**
  * Cut one vertical 9:16 clip with burned-in captions.
  * Source is cropped (center) to 720x1280; audio kept.
+ * `cropFilter` (speaker-focus, v0.1.16) replaces the static center-crop
+ * with an animated `crop=W:H:x(t):Y` filter that follows the speaker.
  */
 export async function cutClip(
   sourceFile: string,
@@ -336,16 +338,18 @@ export async function cutClip(
   duration: number,
   assFile: string | null,
   outPath: string,
+  cropFilter?: string,
 ): Promise<void> {
   const { width, height } = await probeSize(sourceFile);
-  // Crop to 9:16 around the centre, then scale to 720x1280.
+  // Crop to 9:16 around the centre, then scale to 720x1280 — unless the
+  // caller passed an animated speaker-focus crop filter instead.
   const targetAspect = 9 / 16;
   const srcAspect = width / height;
   const crop =
     srcAspect > targetAspect
       ? `crop=${Math.round(height * targetAspect)}:${height}`
       : `crop=${width}:${Math.round(width / targetAspect)}`;
-  let vf = `${crop},scale=720:1280`;
+  let vf = `${cropFilter ?? crop},scale=720:1280`;
   if (assFile) vf += `,ass=${escapeFilterPath(assFile)}`;
   const args = [
     "-y",
@@ -417,6 +421,17 @@ export interface ClipBuildOptions {
   captionOffsetMs?: number;
   /** Optional title override (used by the agent chat "change title" command). */
   titleOverride?: string;
+  /** Optional description override (agent chat / relay: the agent sets
+   * the description instead of the generated one). */
+  descriptionOverride?: string;
+  /** Optional tags override (agent chat / relay: the agent sets the SEO
+   * tags instead of the generated ones). */
+  tagsOverride?: string[];
+  /** Animated speaker-focus crop filter (from faces.cropFilterFor), or
+   * undefined for the static center-crop. */
+  cropFilter?: string;
+  /** Speaker-focus info for this clip (for the returned ClipAsset). */
+  speakerFocusInfo?: SpeakerFocusInfo | null;
 }
 
 /** Build one clip asset (video + captions + thumbnail + metadata). */
@@ -442,7 +457,7 @@ export async function buildClip(
   // Separate .srt subtitle file, same timings as the burned-in captions.
   if (hasWords) buildSrt(opts.transcript, moment.start, moment.end, srtFile, style, offsetMs);
 
-  await cutClip(opts.sourceFile, moment.start, duration, assPath, videoFile);
+  await cutClip(opts.sourceFile, moment.start, duration, assPath, videoFile, opts.cropFilter);
 
   // Title/description/tags text: spoken words only. Non-speech markers
   // ("[MUSIC]", ...) must never become a title — a music-only clip gets
@@ -456,8 +471,11 @@ export async function buildClip(
   const musicTitle = `Music ${formatSeconds(moment.start)}–${formatSeconds(moment.end)}`;
   const title = opts.titleOverride
     ?? (speechText.trim() ? makeTitle(text, opts.language, fallbackTitle) : musicTitle);
-  const description = makeDescription(text, title, opts.language);
-  const tags = makeTags(text, opts.language, opts.platform);
+  // Description/tags: the agent (chat / relay) can override them, like
+  // the title override — otherwise they are generated as before.
+  const description = opts.descriptionOverride
+    ?? makeDescription(text, title, opts.language);
+  const tags = opts.tagsOverride ?? makeTags(text, opts.language, opts.platform);
 
   // TWO THUMBNAIL OPTIONS: 1 = middle frame (default), 2 = early frame
   // (25% into the clip, usually a different expression/shot).
@@ -488,5 +506,16 @@ export async function buildClip(
     captionStyle: style,
     hookScore: hook.score,
     hookLabel: hook.label,
+    // Speaker-focus (v0.1.16): which face the crop followed, and how
+    // sure the matcher was. Absent when the clip used the static
+    // center-crop (speaker-focus off, or no faces found).
+    focusTrack: opts.speakerFocusInfo?.focusTrack ?? null,
+    speakerConfidence: opts.speakerFocusInfo?.confidence,
+    cropPath: opts.speakerFocusInfo?.cropPath,
+    // Record agent overrides so a later rebuild of this clip keeps
+    // them (rebuildClip carries them forward when not re-supplied).
+    titleOverride: opts.titleOverride,
+    descriptionOverride: opts.descriptionOverride,
+    tagsOverride: opts.tagsOverride,
   };
 }

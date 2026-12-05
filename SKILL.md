@@ -22,7 +22,10 @@ The in-product AI is called **Lumia Agent**.
 
 **Is not:** OpusClip (original code, no OpusClip branding). It does NOT
 score "virality" (scores are heuristic: hook, complete thought, pace,
-energy). It does NOT do face-tracking reframe (center-crop only). It does
+energy). Since v0.1.16 it DOES do speaker-focus reframe: the 9:16 crop
+follows the speaking person (YuNet face detection + mouth-motion
+matching, default on, toggle in Settings or `--speaker-focus off`);
+when no faces are found it falls back to the static center-crop. It does
 NOT auto-post to TikTok/YouTube/Instagram — it exports files, the user
 posts them. The web UI (localhost) is v0.2.0 and does not exist yet.
 
@@ -60,7 +63,8 @@ venv (no PyAV wheel), so use the whisper.cpp route — unless a
 uv-managed `python` on PATH already has faster-whisper, which
 LumiaClip detects and uses. Run `bash scripts/setup.sh`, then
 `lumia doctor` to verify (doctor also has an optional OpenCV row —
-face tracking is a future feature). Missing pieces fail
+speaker-focus needs cv2; its absence never fails the doctor run,
+clips just fall back to center-crop). Missing pieces fail
 clearly rather than silently: no ffmpeg → the render fails
 with a spawn error; no Whisper → transcription is skipped and clips fall
 back to equal split; no yt-dlp → link downloads fail and the tool asks
@@ -386,7 +390,8 @@ Never show a bare stack trace as the only output. Always `Error:` +
   (project venv → `python` on PATH (uv) → `python3`); force one backend
   with `LUMIA_TRANSCRIBER=faster-whisper|
   whisper-cpp|none`. `lumia doctor` reports which python was found, plus
-  an optional OpenCV row (face tracking is a future feature).
+  an optional OpenCV row (speaker-focus, v0.1.16: YuNet face detection;
+  the model downloads on first use).
 - yt-dlp downloads can be blocked by the site; some links will fail and
   that is expected — use the file fallback.
 - CLI preview is frames + open-in-player, not smooth in-terminal video.
@@ -394,8 +399,9 @@ Never show a bare stack trace as the only output. Always `Error:` +
   internet; the CLI warns about this when the user raises the setting
   (default 1).
 - Clip scores are heuristics, not a virality prediction.
-- Reframe is center-crop; faces near the edge of a wide shot can be cut.
-  (Face-tracking is a later version.)
+- Reframe is center-crop when speaker-focus is off or no faces are
+  found; when it is on (default) the crop follows the speaking person
+  (YuNet + mouth-motion matching, v0.1.16).
 
 ## 13. Example full session (file input — real run, 2026-12-05)
 

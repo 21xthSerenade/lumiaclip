@@ -14,7 +14,7 @@
 // Override with LUMIA_TRANSCRIBER=faster-whisper|whisper-cpp|none.
 // Never produce a fake transcript: failure always falls back honestly.
 
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -315,7 +315,32 @@ async function transcribeWithWhisperCpp(
     { timeoutMs: 30 * 60 * 1000, onProgress: reportPct },
   );
   const raw = JSON.parse(readFileSync(`${prefix}.json`, "utf-8")) as WhisperCppJson;
-  return whisperCppToTranscript(raw, lang === "auto" ? "en" : lang);
+  const transcript = whisperCppToTranscript(raw, lang === "auto" ? "en" : lang);
+  // Write transcript.json too (v0.1.16 wart fix): the faster-whisper
+  // path writes it (its python script takes --output transcript.json),
+  // but this path only wrote whisper-cpp-out.json, so direct callers of
+  // transcribe() (MCP transcribe_video, agent scripts) found no
+  // transcript.json after a whisper.cpp run. Same shape as the
+  // faster-whisper file; the pipeline overwrites it with the full
+  // transcript (source/sourceDetail) afterwards.
+  transcript.sourceDetail = "whisper-cpp";
+  writeFileSync(
+    join(workDir, "transcript.json"),
+    JSON.stringify(
+      {
+        language: transcript.language,
+        segments: transcript.segments,
+        fromWhisper: true,
+        duration: 0,
+        source: "whisper",
+        sourceDetail: "whisper-cpp",
+      },
+      null,
+      2,
+    ),
+    "utf-8",
+  );
+  return transcript;
 }
 
 /** Is the faster-whisper model already in the HuggingFace cache?
