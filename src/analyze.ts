@@ -18,11 +18,59 @@ const ENERGY_WORDS = [
   "!", "wow", "amazing", "luar biasa", "gila", "keren", "mantap", "haha",
 ];
 
+const QUESTION_WORDS_EN = ["why", "what", "how", "who", "when", "where", "which"];
+const QUESTION_WORDS_ID = ["kenapa", "mengapa", "apa", "bagaimana", "siapa", "kapan", "dimana", "di mana"];
+
 function countMatches(text: string, words: string[]): number {
   const lower = text.toLowerCase();
   let n = 0;
   for (const w of words) if (lower.includes(w)) n++;
   return n;
+}
+
+/**
+ * HOOK SCORE (0-100): how strong the clip's FIRST 3 SECONDS are — that is
+ * what decides whether a viewer stays or scrolls. Scored from the words
+ * spoken in the first 3 seconds of the moment:
+ *   +15 first word is a question word (why/what/how/...)
+ *   +10 a question is asked in the first 3s
+ *   +10 a hook word appears in the first 3s
+ *   +10 the first sentence is short and punchy (<= 8 words)
+ *   +5  a number appears (concrete, specific)
+ *   -15 no words at all in the first 3s (silence / music-only opening)
+ * Label: >= 75 Strong, >= 55 Good, otherwise Weak.
+ */
+export function scoreHook(transcript: Transcript, momentStart: number, lang: string): { score: number; label: string } {
+  const windowEnd = momentStart + 3;
+  const words: string[] = [];
+  for (const seg of transcript.segments) {
+    for (const w of seg.words) {
+      if (w.start >= momentStart && w.start < windowEnd) words.push(w.word.trim());
+    }
+  }
+  if (words.length === 0) {
+    // No word timings in the first 3s: fall back to segment text overlap.
+    for (const seg of transcript.segments) {
+      if (seg.end > momentStart && seg.start < windowEnd) {
+        words.push(...seg.text.split(/\s+/).filter(Boolean));
+      }
+    }
+  }
+  if (words.length === 0) return { score: 35, label: "Weak" };
+  const text = words.join(" ");
+  const lower = text.toLowerCase();
+  const first = words[0].toLowerCase().replace(/[^a-z]/g, "");
+  const qWords = lang.startsWith("id") ? QUESTION_WORDS_ID : QUESTION_WORDS_EN;
+  const hookWords = lang.startsWith("id") ? HOOK_WORDS_ID : HOOK_WORDS_EN;
+  let score = 50;
+  if (qWords.includes(first)) score += 15;
+  if (text.includes("?")) score += 10;
+  if (countMatches(text, hookWords) > 0) score += 10;
+  const firstSentence = text.split(/[.!?]/)[0] ?? text;
+  if (firstSentence.split(/\s+/).filter(Boolean).length <= 8) score += 10;
+  if (/\d/.test(text)) score += 5;
+  score = Math.max(0, Math.min(100, score));
+  return { score, label: score >= 75 ? "Strong" : score >= 55 ? "Good" : "Weak" };
 }
 
 /** Score one transcript segment (0-100). */
@@ -112,8 +160,10 @@ export function pickMoments(
       end = transcript.duration;
       start = Math.max(0, end - targetLength);
     }
-    // Skip if it overlaps an already chosen moment by more than half.
-    const overlap = used.some(([s, e]) => Math.min(end, e) - Math.max(start, s) > targetLength * 0.5);
+    // NO OVERLAPPING MOMENTS: in auto mode, two clips must never come from
+    // the same moment. Any overlap with an already chosen moment rejects
+    // the candidate outright (no partial-overlap allowance).
+    const overlap = used.some(([s, e]) => Math.min(end, e) - Math.max(start, s) > 0);
     if (overlap) continue;
     used.push([start, end]);
     moments.push({

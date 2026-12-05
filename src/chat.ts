@@ -18,7 +18,7 @@
 //   "quit" / "keluar"          -> leave the chat
 
 import { pickMoments } from "./analyze.js";
-import { loadTranscript, rebuildClip, saveResult } from "./pipeline.js";
+import { loadTranscript, rebuildClip, saveResult, swapThumbnail } from "./pipeline.js";
 import type { RunResult } from "./types.js";
 
 export interface ChatReply {
@@ -33,6 +33,7 @@ const HELP_EN = [
   "Lumia Agent can fix the last clip job. Try:",
   '  "make the captions bigger" / "make the captions smaller"',
   '  "use highlight captions" / "use classic captions"',
+  '  "use thumbnail 2" / "use the other thumbnail"',
   '  "use the second-best moment for clip 2"',
   '  "make clip 2 60 seconds"',
   '  "change the title of clip 1 to My New Title"',
@@ -46,6 +47,7 @@ const HELP_ID = [
   "Lumia Agent bisa memperbaiki hasil clip terakhir. Coba:",
   '  "caption lebih besar" / "caption lebih kecil"',
   '  "pakai caption highlight" / "pakai caption klasik"',
+  '  "pakai thumbnail 2" / "pakai thumbnail satunya"',
   '  "pakai momen terbaik kedua untuk klip 2"',
   '  "klip 2 jadi 60 detik"',
   '  "ganti judul klip 1 jadi Judul Baru"',
@@ -77,12 +79,28 @@ export async function handleChatMessage(
   }
   if (/^(show clips|lihat klip|list clips?|daftar klip)/.test(lower)) {
     const lines = result.clips.map(
-      (c) => `#${c.index} score ${c.score} — ${c.title} (${Math.round(c.duration)}s)${c.exported ? " [exported]" : ""}`,
+      (c) => `#${c.index} score ${c.score} hook ${c.hookScore ?? "?"} (${c.hookLabel ?? ""}) — ${c.title} (${Math.round(c.duration)}s)${c.exported ? " [exported]" : ""}`,
     );
     return { text: lines.join("\n") };
   }
   if (/^(export|export semua|export all|confirm all)/.test(lower)) {
     return { text: "__EXPORT_ALL__", changed: true };
+  }
+
+  // Switch thumbnail: "use thumbnail 2" / "use the other thumbnail".
+  // No re-render: just swap which thumbnail file is "the" thumbnail.
+  const thumbMatch = lower.match(/thumbnail\s*(\d)|(other|satunya|lainnya)\s+thumbnail|thumbnail\s+(satunya|lainnya|other|kedua)/);
+  if (thumbMatch) {
+    const n = clipNum(lower) ?? 1;
+    const choice = (thumbMatch[1] ? parseInt(thumbMatch[1], 10) : 2) as 1 | 2;
+    if (choice !== 1 && choice !== 2) {
+      return { text: id ? "Pilih thumbnail 1 atau 2." : "Pick thumbnail 1 or 2." };
+    }
+    swapThumbnail(result, n, choice);
+    return {
+      text: id ? `Thumbnail klip ${n} diganti ke pilihan ${choice}.` : `Clip ${n} thumbnail switched to option ${choice}.`,
+      changed: true,
+    };
   }
 
   // Caption style: "use highlight captions" / "use classic captions".

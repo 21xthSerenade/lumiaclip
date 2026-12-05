@@ -13,7 +13,7 @@ import { stdin as input, stdout as output } from "node:process";
 import { handleChatMessage } from "./chat.js";
 import { PLATFORMS, VERSION, loadConfig, platformById, repoRoot, saveConfig } from "./config.js";
 import { t } from "./i18n.js";
-import { exportAll, finalizeRun, findResumableRun, listProjects, printProgress, runPipeline, runQueue } from "./pipeline.js";
+import { exportAll, finalizeRun, findResumableRun, listProjects, printProgress, runPipeline, runQueue, swapThumbnail } from "./pipeline.js";
 import { openInPlayer, renderFramePreview } from "./preview.js";
 import { resultsScreen } from "./results.js";
 import type { CaptionStyle, ClipMode, ContentLanguage, LumiaConfig, PlatformId, ProgramLanguage, RunResult } from "./types.js";
@@ -74,10 +74,11 @@ function printResults(result: RunResult, cfg: LumiaConfig): void {
   }
   for (const w of result.warnings) console.log(warn(w));
   for (const c of result.clips) {
-    console.log(`\n  ${bold(`#${c.index}`)}  score ${c.score}  ${formatSeconds(c.start)}-${formatSeconds(c.end)}${c.exported ? green("  [exported]") : ""}`);
+    console.log(`\n  ${bold(`#${c.index}`)}  score ${c.score}  hook ${c.hookScore ?? "?"} (${c.hookLabel ?? ""})  ${formatSeconds(c.start)}-${formatSeconds(c.end)}${c.exported ? green("  [exported]") : ""}`);
     console.log(`  Title: ${c.title}`);
     console.log(`  File:  ${c.file}`);
-    console.log(`  Thumb: ${c.thumbnail}`);
+    if (c.srtFile) console.log(`  SRT:   ${c.srtFile}`);
+    console.log(`  Thumb: ${c.thumbnail}  (alt: ${c.thumbnailAlt ?? "—"})`);
     console.log(`  Tags:  ${c.tags.join(", ")}`);
   }
   console.log(`\n${dim(`All files: ${result.outputDir}`)}`);
@@ -131,10 +132,11 @@ async function previewAndExport(rl: RL, result: RunResult, cfg: LumiaConfig): Pr
   for (const clip of result.clips) {
     for (;;) {
       const frame = await renderFramePreview(clip.file, clip.duration / 2);
-      console.log(`\n${bold(`#${clip.index}`)}  score ${clip.score}  ${formatSeconds(clip.start)}-${formatSeconds(clip.end)} (${Math.round(clip.duration)}s)`);
+      console.log(`\n${bold(`#${clip.index}`)}  score ${clip.score}  hook ${clip.hookScore ?? "?"} (${clip.hookLabel ?? ""})  ${formatSeconds(clip.start)}-${formatSeconds(clip.end)} (${Math.round(clip.duration)}s)`);
       console.log(frame);
       console.log(`  Title: ${clip.title}`);
-      console.log(`  Thumb: ${clip.thumbnail}`);
+      console.log(`  Thumb 1 (middle frame): ${clip.thumbnail}`);
+      console.log(`  Thumb 2 (early frame):  ${clip.thumbnailAlt ?? "—"}`);
       console.log(`  Tags:  ${clip.tags.join(", ")}`);
       const answer = await ask(rl, `  ${t(lang, "confirmClip")} [Y/n/o=${t(lang, "previewOpen")}]: `);
       const a = answer.toLowerCase();
@@ -147,8 +149,15 @@ async function previewAndExport(rl: RL, result: RunResult, cfg: LumiaConfig): Pr
         }
         continue; // show the preview again
       }
-      if (a !== "n") confirmed.push(clip.index);
-      else console.log(`  ${dim(t(lang, "rejectedClip"))}`);
+      if (a !== "n") {
+        confirmed.push(clip.index);
+        // Two thumbnail options: pick which one is "the" thumbnail.
+        const thumbAnswer = await ask(rl, `  Thumbnail [1] middle frame / [2] early frame (default 1): `);
+        if (thumbAnswer.trim() === "2") {
+          swapThumbnail(result, clip.index, 2);
+          console.log(`  ${dim("Thumbnail 2 chosen.")}`);
+        }
+      } else console.log(`  ${dim(t(lang, "rejectedClip"))}`);
       break;
     }
   }

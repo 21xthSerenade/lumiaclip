@@ -89,6 +89,16 @@ export interface ClipAsset {
   captionSize: number;
   /** Caption style used for this clip. */
   captionStyle: CaptionStyle;
+  /** HOOK SCORE (0-100): strength of the clip's first 3 seconds. */
+  hookScore: number;
+  /** Hook label: "Strong" (>= 75), "Good" (>= 55), "Weak". */
+  hookLabel: string;
+  /** Separate .srt subtitle file for this clip (editable in CapCut). */
+  srtFile: string;
+  /** Second thumbnail option (early frame); `thumbnail` is the chosen one. */
+  thumbnailAlt: string;
+  /** Which thumbnail the user chose: 1 (middle frame, default) or 2 (early frame). */
+  thumbnailChoice: 1 | 2;
 }
 
 export interface RunResult {

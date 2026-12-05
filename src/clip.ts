@@ -2,6 +2,7 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { scoreHook } from "./analyze.js";
 import type { CaptionStyle, ClipAsset, Moment, Transcript } from "./types.js";
 import { probeSize, runCmd } from "./util.js";
 import { makeDescription, makeTags, makeTitle } from "./metadata.js";
@@ -139,6 +140,60 @@ export function buildAss(
   return outPath;
 }
 
+function srtTime(sec: number): string {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  const ms = Math.round((sec - Math.floor(sec)) * 1000);
+  const p = (n: number, d = 2) => String(n).padStart(d, "0");
+  return `${p(h)}:${p(m)}:${p(s)},${p(ms, 3)}`;
+}
+
+/**
+ * Build a separate .srt subtitle file for one clip (same timings as the
+ * burned-in captions), so the user can edit the captions in CapCut or any
+ * other editor instead of being locked into the burned-in text.
+ */
+export function buildSrt(
+  transcript: Transcript,
+  start: number,
+  end: number,
+  outPath: string,
+): string {
+  const cues: Array<{ s: number; e: number; text: string }> = [];
+  const words: Array<{ word: string; start: number; end: number }> = [];
+  for (const seg of transcript.segments) {
+    for (const w of seg.words) {
+      if (w.end > start && w.start < end) words.push(w);
+    }
+  }
+  if (words.length === 0) {
+    for (const seg of transcript.segments) {
+      if (seg.end <= start || seg.start >= end) continue;
+      cues.push({
+        s: Math.max(0, seg.start - start),
+        e: Math.min(end - start, seg.end - start),
+        text: seg.text,
+      });
+    }
+  } else {
+    const CHUNK = 6;
+    for (let i = 0; i < words.length; i += CHUNK) {
+      const chunk = words.slice(i, i + CHUNK);
+      cues.push({
+        s: Math.max(0, chunk[0].start - start),
+        e: Math.min(end - start, chunk[chunk.length - 1].end - start),
+        text: chunk.map((w) => w.word.trim()).join(" "),
+      });
+    }
+  }
+  const body = cues
+    .map((c, i) => `${i + 1}\n${srtTime(c.s)} --> ${srtTime(c.e)}\n${c.text}\n`)
+    .join("\n");
+  writeFileSync(outPath, body, "utf-8");
+  return outPath;
+}
+
 function escapeFilterPath(p: string): string {
   return p.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'");
 }
@@ -248,13 +303,17 @@ export async function buildClip(
   const name = `${opts.clipPrefix}-${String(index + 1).padStart(2, "0")}`;
   const videoFile = join(opts.workDir, `${name}.mp4`);
   const assFile = join(opts.workDir, `${name}.ass`);
+  const srtFile = join(opts.workDir, `${name}.srt`);
   const thumbFile = join(opts.workDir, `${name}-thumb.jpg`);
+  const thumbAltFile = join(opts.workDir, `${name}-thumb-alt.jpg`);
 
   const hasWords = opts.transcript.segments.length > 0;
   const style = opts.captionStyle ?? "highlight";
   const assPath = hasWords
     ? buildAss(opts.transcript, moment.start, moment.end, assFile, opts.captionSize ?? 44, style)
     : null;
+  // Separate .srt subtitle file, same timings as the burned-in captions.
+  if (hasWords) buildSrt(opts.transcript, moment.start, moment.end, srtFile);
 
   await cutClip(opts.sourceFile, moment.start, duration, assPath, videoFile);
 
@@ -267,7 +326,13 @@ export async function buildClip(
   const description = makeDescription(text, title, opts.language);
   const tags = makeTags(text, opts.language, opts.platform);
 
+  // TWO THUMBNAIL OPTIONS: 1 = middle frame (default), 2 = early frame
+  // (25% into the clip, usually a different expression/shot).
   await makeThumbnail(opts.sourceFile, moment.start + duration / 2, title, thumbFile);
+  await makeThumbnail(opts.sourceFile, moment.start + duration * 0.25, title, thumbAltFile);
+
+  // HOOK SCORE: strength of the first 3 seconds (stay or scroll).
+  const hook = scoreHook(opts.transcript, moment.start, opts.language);
 
   return {
     index: index + 1,
@@ -280,10 +345,15 @@ export async function buildClip(
     description,
     tags,
     thumbnail: thumbFile,
+    thumbnailAlt: thumbAltFile,
+    thumbnailChoice: 1,
     captionFile: assPath ?? "",
+    srtFile: hasWords ? srtFile : "",
     text: text.slice(0, 500),
     exported: false,
     captionSize: opts.captionSize ?? 44,
     captionStyle: style,
+    hookScore: hook.score,
+    hookLabel: hook.label,
   };
 }

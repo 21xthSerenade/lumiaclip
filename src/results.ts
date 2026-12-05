@@ -32,18 +32,19 @@ function fileSize(path: string): number {
   }
 }
 
-/** Render the results table: title, description, duration, timestamp, size. */
+/** Render the results table: title, description, duration, timestamp, size, hook score. */
 export function resultsTable(result: RunResult): string {
   const rows: string[] = [];
-  const header = `#   ${"Title".padEnd(34)} ${"Duration".padEnd(9)} ${"Timestamp".padEnd(13)} ${"Size".padEnd(9)} Description`;
+  const header = `#   ${"Title".padEnd(30)} ${"Duration".padEnd(9)} ${"Timestamp".padEnd(13)} ${"Size".padEnd(9)} ${"Hook".padEnd(10)} Description`;
   rows.push(header);
-  rows.push("─".repeat(110));
+  rows.push("─".repeat(118));
   for (const c of result.clips) {
     const stamp = `${formatSeconds(c.start)}–${formatSeconds(c.end)}`;
     const size = formatSize(fileSize(c.file));
+    const hook = `${c.hookScore ?? "?"} ${c.hookLabel ?? ""}`.trim();
     const exported = c.exported ? "" : " (not exported)";
     rows.push(
-      `${String(c.index).padEnd(4)}${truncate(c.title, 33).padEnd(34)} ${formatSeconds(c.duration).padEnd(9)} ${stamp.padEnd(13)} ${size.padEnd(9)} ${truncate(c.description, 40)}${exported}`,
+      `${String(c.index).padEnd(4)}${truncate(c.title, 29).padEnd(30)} ${formatSeconds(c.duration).padEnd(9)} ${stamp.padEnd(13)} ${size.padEnd(9)} ${hook.padEnd(10)} ${truncate(c.description, 36)}${exported}`,
     );
   }
   return rows.join("\n");

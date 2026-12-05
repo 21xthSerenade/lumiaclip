@@ -211,7 +211,9 @@ export function nameProjectFolder(result: RunResult, state: JobState | null): st
   for (const clip of result.clips) {
     clip.file = rewrite(clip.file);
     clip.thumbnail = rewrite(clip.thumbnail);
+    clip.thumbnailAlt = rewrite(clip.thumbnailAlt ?? "");
     clip.captionFile = rewrite(clip.captionFile);
+    clip.srtFile = rewrite(clip.srtFile ?? "");
   }
   saveResult(result);
   if (state) {
@@ -354,6 +356,16 @@ function pickMomentsFor(
       const end = Math.min(duration, m.start + len);
       return { ...m, end, start: Math.max(0, end - len) };
     });
+    // The remap can push windows together: enforce no overlap here too
+    // (drop a moment that no longer fits after the previous one).
+    moments.sort((a, b) => a.start - b.start);
+    const kept: Moment[] = [];
+    for (const m of moments) {
+      const prev = kept[kept.length - 1];
+      if (prev && m.start < prev.end) continue;
+      kept.push(m);
+    }
+    moments = kept;
   }
   // Fixed 30/60 mode: split the whole video into chunks (auto-split remainder).
   if (opts.mode === "30" || opts.mode === "60") {
@@ -542,6 +554,12 @@ export function finalizeRun(result: RunResult, confirmedIndexes: number[]): RunR
     const base = `clip-${String(clip.index).padStart(2, "0")}`;
     copyFileSync(clip.file, join(exportDir, `${base}.mp4`));
     if (existsSync(clip.thumbnail)) copyFileSync(clip.thumbnail, join(exportDir, `${base}-thumb.jpg`));
+    if (clip.thumbnailAlt && existsSync(clip.thumbnailAlt)) {
+      copyFileSync(clip.thumbnailAlt, join(exportDir, `${base}-thumb-alt.jpg`));
+    }
+    if (clip.srtFile && existsSync(clip.srtFile)) {
+      copyFileSync(clip.srtFile, join(exportDir, `${base}.srt`));
+    }
     clip.exported = true;
   }
   saveResult(result);
@@ -562,8 +580,27 @@ export interface RebuildChanges {
   captionSize?: number;
   /** New caption style ("highlight" or "classic"). */
   captionStyle?: CaptionStyle;
+  /** Switch the chosen thumbnail: 1 (middle frame) or 2 (early frame). */
+  thumbnailChoice?: 1 | 2;
   /** New title (also regenerates the thumbnail). */
   title?: string;
+}
+
+/**
+ * Switch a clip's chosen thumbnail (1 = middle frame, 2 = early frame)
+ * without re-rendering anything: just swap which file is "the" thumbnail.
+ */
+export function swapThumbnail(result: RunResult, clipIndex: number, choice: 1 | 2): RunResult["clips"][number] {
+  const clip = result.clips.find((c) => c.index === clipIndex);
+  if (!clip) throw new Error(`Clip ${clipIndex} does not exist in this run.`);
+  if ((clip.thumbnailChoice ?? 1) !== choice) {
+    const primary = clip.thumbnail;
+    clip.thumbnail = clip.thumbnailAlt;
+    clip.thumbnailAlt = primary;
+    clip.thumbnailChoice = choice;
+    saveResult(result);
+  }
+  return clip;
 }
 
 /**
@@ -609,6 +646,15 @@ export async function rebuildClip(
   // Keep the original score unless the moment changed.
   if (!changes.moment) rebuilt.score = clip.score;
   rebuilt.exported = false;
+  // Thumbnail choice: a pure swap needs no re-render, but if we rebuilt
+  // anyway, keep the user's chosen thumbnail (1 or 2).
+  const choice = changes.thumbnailChoice ?? clip.thumbnailChoice ?? 1;
+  rebuilt.thumbnailChoice = choice;
+  if (choice === 2) {
+    const primary = rebuilt.thumbnail;
+    rebuilt.thumbnail = rebuilt.thumbnailAlt;
+    rebuilt.thumbnailAlt = primary;
+  }
   result.clips[clipIndex - 1] = rebuilt;
   if (changes.title) {
     await makeThumbnail(result.localFile, rebuilt.start + rebuilt.duration / 2, rebuilt.title, rebuilt.thumbnail);
