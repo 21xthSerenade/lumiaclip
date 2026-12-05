@@ -61,7 +61,7 @@ server.tool(
 
 server.tool(
   "transcribe_video",
-  "Transcribe a video file with local Whisper (faster-whisper, free, no API keys). Returns word-timed transcript segments. If Whisper is unavailable, returns an empty transcript with fromWhisper=false and a fallback note.",
+  "Transcribe a video file with local Whisper (faster-whisper or whisper.cpp, free, no API keys). Returns word-timed transcript segments plus the backend used. If no transcriber is available, returns an empty transcript with fromWhisper=false and a fallback note.",
   {
     file: z.string().describe("Local video file path"),
     language: z.string().optional().describe("Content language: en, id, or auto (default auto)"),
@@ -70,12 +70,12 @@ server.tool(
     try {
       const workDir = join(loadConfig().outputDir, "mcp-tmp");
       mkdirSync(workDir, { recursive: true });
-      const { transcript, fallbackReason } = await transcribe(file, workDir, {
+      const { transcript, fallbackReason, backend } = await transcribe(file, workDir, {
         language: language ?? "auto",
         model: "tiny",
       });
       transcript.duration = await probeDuration(file);
-      return text(JSON.stringify({ ...transcript, fallbackReason: fallbackReason ?? null }, null, 2));
+      return text(JSON.stringify({ ...transcript, backend, fallbackReason: fallbackReason ?? null }, null, 2));
     } catch (e) {
       return errText(e);
     }

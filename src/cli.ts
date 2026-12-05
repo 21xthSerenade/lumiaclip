@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { handleChatMessage } from "./chat.js";
+import { runDoctor } from "./doctor.js";
 import { PLATFORMS, VERSION, loadConfig, platformById, repoRoot, saveConfig } from "./config.js";
 import { t } from "./i18n.js";
 import { exportAll, finalizeRun, findResumableRun, listProjects, printProgress, runPipeline, runQueue, swapThumbnail } from "./pipeline.js";
@@ -410,10 +411,11 @@ export async function interactive(): Promise<void> {
       t(lang, "menuSettings"),
       t(lang, "menuHelp"),
       t(lang, "menuConnect"),
+      t(lang, "menuDoctor"),
       t(lang, "menuExit"),
     ];
     items.forEach((it, i) => console.log(`  ${i + 1}. ${it}`));
-    const raw = await ask(rl, `\n${t(lang, "promptChoice")} [1-8]: `);
+    const raw = await ask(rl, `\n${t(lang, "promptChoice")} [1-9]: `);
     const choice = parseInt(raw, 10);
     switch (choice) {
       case 1: {
@@ -450,6 +452,9 @@ export async function interactive(): Promise<void> {
         printConnectInfo(lang);
         break;
       case 8:
+        await runDoctor();
+        break;
+      case 9:
         console.log(`\n${t(lang, "goodbye")}`);
         rl.close();
         return;

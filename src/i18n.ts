@@ -14,6 +14,7 @@ export type StringKey =
   | "menuSettings"
   | "menuHelp"
   | "menuConnect"
+  | "menuDoctor"
   | "menuExit"
   | "promptChoice"
   | "promptSource"
@@ -57,6 +58,7 @@ const STRINGS: Record<ProgramLanguage, Record<StringKey, string>> = {
     menuSettings: "Settings",
     menuHelp: "Help",
     menuConnect: "Connect AI Agent (MCP)",
+    menuDoctor: "Check setup (doctor)",
     menuExit: "Exit",
     promptChoice: "Choose an option",
     promptSource: "Video file path (drag & drop) or social media link",
@@ -117,6 +119,7 @@ const STRINGS: Record<ProgramLanguage, Record<StringKey, string>> = {
     menuSettings: "Pengaturan",
     menuHelp: "Bantuan",
     menuConnect: "Hubungkan AI Agent (MCP)",
+    menuDoctor: "Periksa setup (doctor)",
     menuExit: "Keluar",
     promptChoice: "Pilih opsi",
     promptSource: "Path file video (drag & drop) atau link media sosial",
