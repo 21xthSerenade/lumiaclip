@@ -3,6 +3,49 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.1] - 2026-12-05
+
+### Fixed
+- Preview server no longer crashes on an out-of-range `Range` request
+  (e.g. `bytes=99999999-`): it now answers `416 Range Not Satisfiable` with
+  `Content-Range: bytes */<size>`. The error path also guards
+  `res.headersSent` and handles read-stream errors, so a bad Range header
+  can no longer kill the preview server (and the CLI process with it).
+
+### Added
+- `test/pty-drive.py`: PTY driver for the interactive CLI, with scripted
+  answers and incremental logging to a file (a timeout can never lose the
+  transcript). Prompt matching strips ANSI colour codes first — the v0.1.0
+  driver matched raw output, so the teal `you ›` chat prompt never matched
+  and the chat test waited out its deadline while the renders were fine.
+  Ready-made answer files: `test/answers-chat.txt` (chat render),
+  `test/answers-download.txt` (results-screen download checkboxes),
+  `test/answers-settings.txt` (parallel-jobs warning).
+- Workflow rule in `AGENTS.md` §14.1 (Arief, 2026-12-05): **this VM builds,
+  Arief's Termux tests.** VM-side checks are build verification, not final
+  acceptance; after pushing, acceptance testing happens on Termux and any
+  failure found there comes back here as a fix.
+
+### Changed
+- README synced with the code: full Lumia Agent chat table (all 12 intents:
+  caption size/style, thumbnail swap, second-best moment, length, title,
+  regenerate thumbnail, preview, show clips, export, help, quit), project
+  folder layout (thumbnail file names, `.srt`, `job-state.json`,
+  `result.json`, `export/`), Whisper `tiny` model, resume + project folders,
+  direct-mode queue stops at the first failed input (interactive queue
+  continues), and a troubleshooting row for yt-dlp failing with
+  `SSL: CERTIFICATE_VERIFY_FAILED` on TLS-intercepting networks.
+
+### Verification (VM build checks only — NOT final acceptance)
+- `npm run build` clean, `npm test` (MCP smoke) green.
+- Preview-server HTTP checks: index/clip pages, full file, Range 0-999 and
+  1000- (exact byte counts), 404s, path-traversal blocked, out-of-range
+  Range now 416. Live-browser click and Termux acceptance still pending.
+- Acceptance items below are **not** final until run on Termux (see
+  `AGENTS.md` §14.1): interactive chat render end-to-end, parallel jobs
+  = 2, yt-dlp live link download, preview-server browser check, full
+  regression clip.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added

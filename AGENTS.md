@@ -423,8 +423,44 @@ that needs an API key.
    thumbnails per clip, `result.json` present, hook score shown.
 4. Interruption test: kill a run mid-clip, re-run, confirm it resumes from
    the failed clip.
-5. Report honestly: what passed, what failed, what is not done. Never claim
+5. Interactive tests (the CLI is a PTY program — drive it, do not eyeball
+   it): `test/pty-drive.py` feeds scripted answers through a pty and logs
+   everything incrementally to a file, so a timeout can never lose the
+   transcript. Prompt matching strips ANSI colour codes first (the v0.1.0
+   driver matched raw output, so the teal `you ›` chat prompt never
+   matched and the test waited out its deadline while the renders were
+   fine). Ready-made answer files:
+   - `test/answers-chat.txt` — chat render ("make the captions bigger",
+     "show clips", "preview clip 1", quit).
+   - `test/answers-download.txt` — results screen: download flow with
+     checkboxes (checks only clip 1, confirms only it lands in Downloads).
+   - `test/answers-settings.txt` — Settings: raise parallel jobs to 2 and
+     confirm the stronger-machine / fast-internet warning shows.
+   Example: `python3 test/pty-drive.py test/answers-chat.txt /tmp/chat.log lumia`
+6. Report honestly: what passed, what failed, what is not done. Never claim
    a feature works if it was not run.
+
+### 14.1 Workflow: this VM builds, Arief's Termux tests
+
+**Rule (Arief, 2026-12-05): ALL acceptance testing runs on Arief's Termux
+(his phone). This VM is for BUILDING only.** If something fails in testing
+on Termux, the fix is made here on the VM, then Arief tests again on Termux.
+
+What this means in practice:
+
+- VM-side checks (build green, `npm test`, README sync, preview-server
+  HTTP checks, PTY drives, yt-dlp checks) are **build verification, not
+  final acceptance**. A feature is not "done" until it passes on Termux.
+- Never treat a VM-only green run as a release gate by itself. After
+  pushing, acceptance testing happens on Termux; any failure found there
+  comes back here as a fix (new commit, new push, re-test on Termux).
+- Do not do build work on Termux in this repo's workflow. The Termux
+  environment is the test target: clone, install, run, report.
+- Known VM-only limits (do not "fix" these by weakening the product):
+  the VM's egress proxy intercepts TLS, so yt-dlp fails there with
+  `SSL: CERTIFICATE_VERIFY_FAILED` (certifi bundle, ignores
+  `SSL_CERT_FILE`); the pipeline correctly returns `download_failed` +
+  fallback. On a normal network (Termux) the same link downloads fine.
 
 ## 15. DO / DO NOT
 

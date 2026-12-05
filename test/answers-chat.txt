@@ -1,0 +1,7 @@
+3
+make the captions bigger
+show clips
+preview clip 1
+quit
+
+8

@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LumiaConfig, PlatformId, PlatformPreset } from "./types.js";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.1.1";
 
 export const PLATFORMS: Record<PlatformId, PlatformPreset> = {
   tiktok: {
