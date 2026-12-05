@@ -17,7 +17,7 @@ in-CLI chat that fixes clips on plain-language instructions.
 > clipping (transcribe → find moments → cut → caption). It does not use
 > OpusClip code, branding, or assets.
 
-## Features (v0.1.0)
+## Features (v0.1.2)
 
 - **Input:** local video file by path (drag & drop into the terminal) or
   social media links (YouTube, Twitch, Kick, other streaming sites) via
@@ -26,9 +26,20 @@ in-CLI chat that fixes clips on plain-language instructions.
   Custom presets; clip lengths follow the platform cap; mixed 30s + 60s output.
 - **Clip length:** 30s, 60s, or **AUTO** (the AI decides how many clips one
   video yields). Remainder auto-split: a 1:40 video at 30s gives 4×30s + 1×20s.
-- **AI analysis:** local Whisper transcription (faster-whisper, `tiny` model),
-  transcript segment scoring (hook, complete thought, pace, energy), best
-  moments ranked.
+- **AI analysis:** local Whisper transcription (`tiny` model), transcript
+  segment scoring (hook, complete thought, pace, energy), best moments
+  ranked. Two transcription backends, auto-selected in order:
+  **faster-whisper** (preferred where installed) → **whisper.cpp** binary
+  (no Python needed — the portable fallback) → graceful no-transcriber
+  fallback (equal split, clearly reported, never a fake transcript).
+  Both backends run the same Whisper `tiny` model; on the same 70 s test
+  video they produced identical transcript text. Force one with
+  `LUMIA_TRANSCRIBER=faster-whisper|whisper-cpp|none`.
+- **`lumia doctor`:** checks every dependency (Node, ffmpeg/ffprobe,
+  yt-dlp, Python, faster-whisper, whisper.cpp binary, Whisper model) and
+  prints OK / MISSING / BROKEN with a plain-language fix for each — no
+  raw stack trace. Also in the menu as **Doctor**. Run it after installing
+  and whenever something looks wrong.
 - **Output per clip:** vertical 9:16 video (720×1280), word-timed burned-in
   captions inside one universal safe zone (middle band: 8% left / 82% right /
   14% top / 70% bottom — clear of the right-side buttons and bottom bar on
@@ -67,7 +78,35 @@ in-CLI chat that fixes clips on plain-language instructions.
 
 ## Install
 
-Requirements: Node.js 20+, Python 3.10+, ffmpeg.
+Requirements: Node.js 20+, Python 3.10+, ffmpeg. The setup scripts below
+install everything and pick the working transcription backend for your
+machine automatically — use them instead of installing by hand.
+
+### One-command setup
+
+```bash
+git clone https://github.com/21xthSerenade/lumiaclip.git
+cd lumiaclip
+
+# Kali Linux (ARM) — phone / ARM device:
+bash scripts/setup-kali.sh
+
+# Linux / macOS:
+bash scripts/setup.sh
+```
+
+What the scripts do: install the toolchain (node, ffmpeg, Python, git,
+cmake/clang for the whisper.cpp build), `npm install` + `npm run build`,
+install yt-dlp in a venv, then pick the transcription backend. **On Python
+3.14+ faster-whisper cannot install** (its PyAV dependency has no prebuilt
+wheel for 3.14 and fails to build from source), so the scripts skip it and
+go straight to the **whisper.cpp route**: build whisper.cpp from source
+(~5 min) and download the `tiny` model (~75 MB). There is no prebuilt
+whisper.cpp binary for Android/Bionic libc, so building from source is the
+only path there. The scripts end by running `lumia doctor` so you see the
+result in one table.
+
+### Manual install
 
 ```bash
 git clone https://github.com/21xthSerenade/lumiaclip.git
@@ -81,6 +120,17 @@ python3 -m venv .venv
 
 # Make the commands available everywhere:
 npm link
+```
+
+If `pip install faster-whisper` fails on your machine (see the Python 3.14
+note above), skip it — LumiaClip falls back to whisper.cpp automatically.
+To set whisper.cpp up by hand: clone
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp), build it with cmake,
+and make sure `whisper-cli` (older builds: `main`) is on your PATH. The
+`tiny` model downloads itself on first use. Verify everything with:
+
+```bash
+lumia doctor
 ```
 
 > **Whisper compatibility note:** faster-whisper 1.2.x calls
@@ -107,7 +157,8 @@ Interactive menu:
 5. Settings
 6. Help
 7. Connect AI Agent (MCP)
-8. Exit
+8. Doctor
+9. Exit
 ```
 
 The clip flow asks for the source (file path or link — several separated by
@@ -207,7 +258,10 @@ captions, titles, descriptions, SEO tags, and thumbnails.
 | ------- | ------------------- |
 | Link cannot be downloaded (site blocks yt-dlp) | Clear error + asks for the video file instead |
 | yt-dlp fails with `SSL: CERTIFICATE_VERIFY_FAILED` | Your network intercepts TLS (corporate / VPN / egress proxy). On a normal network the same link works. Workaround: download the file yourself and give LumiaClip the path |
-| Whisper not installed / transcription fails | Falls back to equal time split, says so in the output |
+| Whisper not installed / transcription fails | Falls back to equal time split, says so in the output. Run `lumia doctor` to see which backend is missing and the fix |
+| whisper.cpp binary missing | The backend falls back (faster-whisper if present, else no-transcriber fallback). Fix: run `scripts/setup-kali.sh` (Kali Linux) or `scripts/setup.sh` — they build whisper.cpp from source |
+| Whisper model download failed (offline) | Clear error + fallback, never a fake transcript. Fix: check the connection and re-run the setup script, or let the first transcription download it |
+| `pip install faster-whisper` fails (PyAV build error) | Your Python is too new for PyAV (no prebuilt wheel for Python 3.14+). Skip faster-whisper — LumiaClip uses whisper.cpp instead. The setup scripts do this automatically |
 | No strong moments in the transcript | Falls back to equal time split |
 | File not found / not a video | Clear error + how to fix it (drag & drop the file) |
 | Clip over the platform cap | Lengths are clamped to the platform preset |
