@@ -1,1 +1,46 @@
-{"author":"21xthSerenade","bin":{"lumia":"./bin/lumia","lumiaclip":"./bin/lumia","lumiaclip-mcp":"./bin/lumiaclip-mcp"},"dependencies":{"@modelcontextprotocol/sdk":"^1.17.0"},"description":"LumiaClip — turn long videos into short vertical clips. Free, open-source clipping pipeline with an MCP server: transcribe, find the best moments, cut, caption, export.","devDependencies":{"@types/node":"^22.0.0","typescript":"^5.6.0"},"engines":{"node":">=20"},"homepage":"https://github.com/21xthSerenade/lumiaclip","keywords":["video","clipping","shorts","tiktok","mcp","whisper","ffmpeg"],"license":"MIT","main":"dist/index.js","name":"lumiaclip","repository":{"type":"git","url":"https://github.com/21xthSerenade/lumiaclip.git"},"scripts":{"build":"tsc -p tsconfig.json","dev":"tsc -p tsconfig.json --watch","mcp":"node dist/mcp.js","start":"node dist/index.js","test":"node --test test/"},"types":"dist/index.d.ts","version":"0.1.0"}
+{
+  "author": "21xthSerenade",
+  "bin": {
+    "lumia": "./bin/lumia.mjs",
+    "lumiaclip": "./bin/lumia.mjs",
+    "lumiaclip-mcp": "./bin/lumiaclip-mcp.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.17.0"
+  },
+  "description": "LumiaClip \u2014 turn long videos into short vertical clips. Free, open-source clipping pipeline with an MCP server: transcribe, find the best moments, cut, caption, export.",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "homepage": "https://github.com/21xthSerenade/lumiaclip",
+  "keywords": [
+    "video",
+    "clipping",
+    "shorts",
+    "tiktok",
+    "mcp",
+    "whisper",
+    "ffmpeg"
+  ],
+  "license": "MIT",
+  "main": "dist/index.js",
+  "name": "lumiaclip",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/21xthSerenade/lumiaclip.git"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
+    "mcp": "node dist/mcp.js",
+    "start": "node dist/index.js",
+    "test": "node --test test/"
+  },
+  "types": "dist/index.d.ts",
+  "version": "0.1.0",
+  "type": "module"
+}
