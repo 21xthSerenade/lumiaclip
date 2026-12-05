@@ -440,27 +440,27 @@ that needs an API key.
 6. Report honestly: what passed, what failed, what is not done. Never claim
    a feature works if it was not run.
 
-### 14.1 Workflow: this VM builds, on-device Linux tests
+### 14.1 Workflow: this VM builds, Kali Linux on-device testing is acceptance
 
-**Rule (Arief, 2026-12-05): ALL acceptance testing runs on Arief's on-device Linux
+**Rule (Arief, 2026-12-05): ALL acceptance testing runs on Kali Linux (ARM)
 (his phone). This VM is for BUILDING only.** If something fails in testing
-on-device, the fix is made here on the VM, then Arief tests again on-device.
+on Kali Linux, the fix is made here on the VM, then Arief tests again on Kali Linux.
 
 What this means in practice:
 
 - VM-side checks (build green, `npm test`, README sync, preview-server
   HTTP checks, PTY drives, yt-dlp checks) are **build verification, not
-  final acceptance**. A feature is not "done" until it passes on-device.
+  final acceptance**. A feature is not "done" until it passes on Kali Linux.
 - Never treat a VM-only green run as a release gate by itself. After
-  pushing, acceptance testing happens on-device; any failure found there
-  comes back here as a fix (new commit, new push, re-test on-device).
-- Do not do build work on-device in this repo's workflow. The on-device
-  Linux environment is the test target: clone, install, run, report.
+  pushing, acceptance testing happens on Kali Linux; any failure found there
+  comes back here as a fix (new commit, new push, re-test on Kali Linux).
+- Do not do build work on Kali Linux in this repo's workflow. The Kali Linux
+  (ARM) environment is the test target: clone, install, run, report.
 - Known VM-only limits (do not "fix" these by weakening the product):
   the VM's egress proxy intercepts TLS, so yt-dlp fails there with
   `SSL: CERTIFICATE_VERIFY_FAILED` (certifi bundle, ignores
   `SSL_CERT_FILE`); the pipeline correctly returns `download_failed` +
-  fallback. On a normal network (on-device Linux) the same link downloads fine.
+  fallback. On a normal network (Kali Linux) the same link downloads fine.
 
 ## 15. DO / DO NOT
 

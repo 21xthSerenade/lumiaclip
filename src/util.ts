@@ -60,7 +60,7 @@ export function which(cmd: string): boolean {
 export async function commandExists(cmd: string): Promise<boolean> {
   // NOTE: do not spawn `command -v` — `command` is a shell builtin, not a
   // binary, so spawn fails everywhere; and the `which` binary does not
-  // exist on Android (Linux). Scan PATH directly: works on Linux, macOS and Android (Linux).
+  // exist on Kali Linux. Scan PATH directly: works on Linux, macOS and Kali Linux.
   if (cmd.includes("/")) {
     try {
       accessSync(cmd, constants.X_OK);

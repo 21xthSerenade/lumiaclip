@@ -22,8 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `test/answers-download.txt` (results-screen download checkboxes),
   `test/answers-settings.txt` (parallel-jobs warning).
 - Workflow rule in `AGENTS.md` §14.1 (Arief, 2026-12-05): **this VM builds,
-  Arief's on-device Linux tests.** VM-side checks are build verification, not final
-  acceptance; after pushing, acceptance testing happens on-device and any
+  Arief's Kali Linux tests.** VM-side checks are build verification, not final
+  acceptance; after pushing, acceptance testing happens on Kali Linux and any
   failure found there comes back here as a fix.
 
 ### Changed
@@ -40,8 +40,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `npm run build` clean, `npm test` (MCP smoke) green.
 - Preview-server HTTP checks: index/clip pages, full file, Range 0-999 and
   1000- (exact byte counts), 404s, path-traversal blocked, out-of-range
-  Range now 416. Live-browser click and on-device acceptance still pending.
-- Acceptance items below are **not** final until run on-device (see
+  Range now 416. Live-browser click and Kali Linux acceptance still pending.
+- Acceptance items below are **not** final until run on Kali Linux (see
   `AGENTS.md` §14.1): interactive chat render end-to-end, parallel jobs
   = 2, yt-dlp live link download, preview-server browser check, full
   regression clip.

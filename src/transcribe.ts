@@ -2,7 +2,7 @@
 // Two backends, auto-selected in this order:
 //   1. faster-whisper (python/transcribe.py) — preferred where installed.
 //   2. whisper.cpp binary (whisper-cli) — no Python/PyAV needed. This is
-//      the backend that works on Android (Linux), where Python 3.14 has no PyAV
+//      the backend that works on Kali Linux (ARM), where Python 3.14 has no PyAV
 //      wheel and building PyAV from source fails (Cython error).
 //   3. No transcriber — empty transcript, fromWhisper=false, uniform split.
 // Override with LUMIA_TRANSCRIBER=faster-whisper|whisper-cpp|none.
@@ -82,7 +82,7 @@ export async function ensureModel(model: string): Promise<string> {
   } catch {
     throw lumiaError(
       "model_download",
-      `Could not download the Whisper model (${model}) from HuggingFace. Check your internet connection and try again, or run scripts/setup-android-linux.sh (Android) / scripts/setup.sh (Linux/macOS) to set it up.`,
+      `Could not download the Whisper model (${model}) from HuggingFace. Check your internet connection and try again, or run scripts/setup-kali.sh (Kali Linux) / scripts/setup.sh (Linux/macOS) to set it up.`,
     );
   }
   if (!existsSync(path)) {
