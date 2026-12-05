@@ -208,12 +208,20 @@ After a run, pick **Chat with Lumia Agent** and talk in plain language:
 | `preview clip 1` | Large frame preview of that clip |
 | `show clips` | List clips with score + hook score |
 | `export` | Confirm (export) all remaining clips |
+| `online` / `offline` | **Agent Relay (v0.1.12, opt-in):** `online` sends free-form prompts to Hoshilily on the VM (the phone hosts a mailbox, the VM polls it); `offline` returns to the offline matcher. Default is offline. |
+| `resend` | Re-send the last prompt saved after a failed relay turn |
 | `help` | List everything the chat understands |
 | `quit` | Leave the chat |
 
-The chat is a local offline intent parser (no LLM, no API keys). For full
-free-form conversation, connect a real AI agent through the MCP server —
-that agent is also called Lumia Agent when it runs this stack.
+The chat is a local offline intent parser (no LLM, no API keys) by
+default. In online mode it relays free-form prompts to Hoshilily on
+the VM instead — still no paid API, no API key to buy. v1 can only
+change the caption style (switch preset, or size ±8 px); if the VM is
+unreachable for 120 s the chat says so and falls back to the offline
+matcher. The relay needs `relayToken` in
+`~/.config/lumiaclip/config.json`. For full free-form conversation,
+connect a real AI agent through the MCP server — that agent is also
+called Lumia Agent when it runs this stack.
 
 ## MCP server (for AI agents)
 

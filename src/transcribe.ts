@@ -9,6 +9,7 @@
 // Never produce a fake transcript: failure always falls back honestly.
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   cacheDir,
@@ -243,6 +244,18 @@ async function transcribeWithWhisperCpp(
   return whisperCppToTranscript(raw, lang === "auto" ? "en" : lang);
 }
 
+/** Is the faster-whisper model already in the HuggingFace cache?
+ * When it is, transcription runs with HF_HUB_OFFLINE=1 so the library
+ * never phones home to check for a new revision: through a slow or
+ * intercepting proxy that check stalls for ~2 minutes (proven on the
+ * VM 2026-12-05: 1m57s for a 70 s video, 8 s of it real work). When
+ * the model is NOT cached yet, offline mode stays off so the first
+ * download can still happen. */
+function fasterWhisperModelCached(model: string): boolean {
+  const hfHome = process.env.HF_HOME || join(homedir(), ".cache", "huggingface");
+  return existsSync(join(hfHome, "hub", `models--Systran--faster-whisper-${model}`));
+}
+
 /** Transcribe with faster-whisper (python/transcribe.py). Throws on failure. */
 async function transcribeWithFasterWhisper(
   mediaFile: string,
@@ -264,7 +277,10 @@ async function transcribeWithFasterWhisper(
       "--output",
       outPath,
     ],
-    { timeoutMs: 30 * 60 * 1000 },
+    {
+      timeoutMs: 30 * 60 * 1000,
+      env: fasterWhisperModelCached(model) ? { HF_HUB_OFFLINE: "1" } : undefined,
+    },
   );
   const raw = JSON.parse(readFileSync(outPath, "utf-8")) as {
     language: string;

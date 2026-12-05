@@ -41,6 +41,12 @@ export interface LumiaConfig {
   captionStyle: CaptionStyle;
   /** Caption timing shift in milliseconds (-500 to 500, default 0). */
   captionOffsetMs: number;
+  /** Agent Relay (v0.1.12): bearer token for the phone's mailbox
+   * server. The VM presents it when polling/posting replies.
+   * Never printed, never committed. Empty = relay not configured.
+   * (No relayUrl: the phone never connects to the VM — the VM polls
+   * the phone, because this VM cannot receive inbound connections.) */
+  relayToken?: string;
 }
 
 export interface TranscriptWord {

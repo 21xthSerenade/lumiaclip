@@ -6,6 +6,11 @@
 // conversation is what the MCP server is for — connect a real AI agent
 // (Claude, Cursor, ...) and it drives the same tools with a real model.
 //
+// Since v0.1.12 there is a second free-form path: the Agent Relay
+// (`src/relay.ts`). When the chat is online, a free prompt is forwarded to
+// Hoshilily on the VM, who reasons and sends back a tool call; the phone
+// executes it. The relay allowlist is setCaptionStyle only in v1.
+//
 // Understood instructions (EN / ID):
 //   "make the captions bigger/smaller"  / "caption lebih besar/kecil"
 //   "use the second-best moment (for clip N)" / "pakai momen terbaik kedua"
@@ -18,6 +23,7 @@
 //   "quit" / "keluar"          -> leave the chat
 
 import { pickMoments } from "./analyze.js";
+import { CAPTION_PRESETS } from "./clip.js";
 import { loadTranscript, rebuildClip, saveResult, swapThumbnail } from "./pipeline.js";
 import type { CaptionStyle, RunResult } from "./types.js";
 
@@ -41,6 +47,7 @@ const HELP_EN = [
   '  "preview clip 1"',
   '  "show clips"',
   '  "export" (confirm all clips)  •  "quit" to leave',
+  '  "online" (ask Hoshilily on the VM, free prompt)  •  "offline" to go back',
 ].join("\n");
 
 const HELP_ID = [
@@ -55,11 +62,40 @@ const HELP_ID = [
   '  "preview klip 1"',
   '  "lihat klip"',
   '  "export" (konfirmasi semua klip)  •  "keluar" untuk selesai',
+  '  "online" (tanya Hoshilily di VM, prompt bebas)  •  "offline" untuk kembali',
 ].join("\n");
 
 function clipNum(text: string): number | null {
   const m = text.match(/clip\s*(\d+)/i) ?? text.match(/klip\s*(\d+)/i);
   return m ? parseInt(m[1], 10) : null;
+}
+
+/** Switch every clip in the run to a caption preset and re-render.
+ * Shared by the offline chat matcher and the relay executor (v0.1.12)
+ * so both take the exact same code path. A preset switch also resets
+ * the caption size to the preset's own size: otherwise the clip's old
+ * explicit size (e.g. highlight's 44) would override the new preset's
+ * size (e.g. pop's 64) and the switch would be invisible. */
+export async function applyCaptionStyle(result: RunResult, style: CaptionStyle): Promise<void> {
+  for (const clip of result.clips) {
+    await rebuildClip(result, clip.index, {
+      captionStyle: style,
+      captionSize: CAPTION_PRESETS[style].fontSize,
+    });
+  }
+  result.captionStyle = style;
+  saveResult(result);
+}
+
+/** Shift every clip's caption size by `delta` px (clamped 28-64) and
+ * re-render. Shared by the offline chat matcher and the relay executor. */
+export async function applyCaptionSizeDelta(result: RunResult, delta: number): Promise<void> {
+  for (const clip of result.clips) {
+    await rebuildClip(result, clip.index, {
+      captionSize: Math.min(64, Math.max(28, clip.captionSize + delta)),
+    });
+  }
+  saveResult(result);
 }
 
 export async function handleChatMessage(
@@ -110,11 +146,7 @@ export async function handleChatMessage(
   if (styleMatch) {
     const raw = styleMatch[1];
     const style: CaptionStyle = raw === "klasik" || raw === "biasa" ? "classic" : (raw as CaptionStyle);
-    for (const clip of result.clips) {
-      await rebuildClip(result, clip.index, { captionStyle: style });
-    }
-    result.captionStyle = style;
-    saveResult(result);
+    await applyCaptionStyle(result, style);
     return {
       text: id
         ? `Gaya caption diganti ke ${style} dan semua klip di-render ulang.`
@@ -126,15 +158,11 @@ export async function handleChatMessage(
   // Captions bigger / smaller (applies to every clip in the run).
   if (/caption.*(bigger|larger|besar)|caption.*(bigger|lebih besar)/.test(lower) ||
       /captions? (lebih )?besar/.test(lower)) {
-    for (const clip of result.clips) {
-      await rebuildClip(result, clip.index, { captionSize: Math.min(64, clip.captionSize + 8) });
-    }
+    await applyCaptionSizeDelta(result, 8);
     return { text: id ? "Caption diperbesar (+8) dan semua klip di-render ulang." : "Captions made bigger (+8) and all clips re-rendered.", changed: true };
   }
   if (/caption.*(smaller|kecil)|captions? (lebih )?kecil/.test(lower)) {
-    for (const clip of result.clips) {
-      await rebuildClip(result, clip.index, { captionSize: Math.max(28, clip.captionSize - 8) });
-    }
+    await applyCaptionSizeDelta(result, -8);
     return { text: id ? "Caption diperkecil (-8) dan semua klip di-render ulang." : "Captions made smaller (-8) and all clips re-rendered.", changed: true };
   }
 

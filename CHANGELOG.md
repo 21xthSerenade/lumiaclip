@@ -3,6 +3,99 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.12] - 2026-12-05
+
+### Added
+- **Agent Relay Phase 1** (`src/relay.ts`, `docs/relay-design.md`):
+  free-form Lumia Agent chat is now possible without a paid LLM. The
+  phone hosts an in-process mailbox server (Tailscale IP, port 8787,
+  Bearer token); the VM polls it with the `lumia-relay` hook (10 s) and
+  wakes a worker (Hoshilily) who reasons with AGENTS.md + SKILL.md and
+  posts back a tool call or a final answer. The phone executes tool
+  calls locally with the same helpers as the offline chat matcher.
+  - Chat commands: `online` (start the mailbox, relay on),
+    `offline` (stop it), `resend` (re-send the last saved prompt).
+    Relay is **opt-in, default offline**.
+  - Timeout **120 s** per reply; on timeout the chat says so plainly
+    and falls back to the offline matcher. Failed prompts are saved
+    to `~/.config/lumiaclip/relay-pending.json` for manual resend
+    (no auto-retry in Phase 1).
+  - v1 tool allowlist is **setCaptionStyle only** (preset switch or
+    size ±8 px). The worker never emits other tools or shell commands.
+  - Protocol v1 (JSON, `v: 1`): `prompt {id, text, context
+    {lastJob, version, lang}}`, `tool-call {tool, args}`, `result
+    {ok, output}`, `final {answer}`; a result reuses its prompt's id.
+    Hook dedupes by `(kind, id)`, and dry-run polls use `?peek=1`
+    so a dry run can never consume a real message.
+  - New config key `relayToken` in `~/.config/lumiaclip/config.json`
+    (the VM-side token lives at `~/lumiaclip-relay/token`, mode 600,
+    never in the repo, chat, or logs). There is no `relayUrl`: the
+    phone never connects to the VM, so the key was removed.
+- **Transport inversion (proven during the build).** The original
+  design had the phone POST to a receiver on the VM. That is
+  impossible: the VM has no Tailscale interface (only loopback +
+  host0), binding its tailnet IP fails `EADDRNOTAVAIL`, and proxied
+  requests to it return empty — zero requests ever arrived. So the
+  direction flipped: **the phone hosts the mailbox, the VM polls
+  it.** The VM-side receiver and its systemd service were built,
+  proven unreachable, and removed. `~/lumiaclip-relay/README.md`
+  documents the inverted protocol for the hook worker.
+
+### Fixed
+- **Preset switch now resets the caption size to the preset's own
+  size** (`src/chat.ts`, `applyCaptionStyle`): switching to pop
+  used to keep the old explicit size (44), so pop rendered at 44
+  instead of 64 and the switch was nearly invisible. Now a preset
+  switch passes `captionSize: CAPTION_PRESETS[style].fontSize`, so
+  pop really becomes 64. Same fix applies to the offline chat
+  matcher (shared helper). Size ±8 still adjusts from the current
+  size afterwards.
+- **faster-whisper no longer stalls on the HuggingFace revision
+  check** (`src/transcribe.ts`, `src/util.ts` `RunOptions.env`):
+  when the model is already cached, transcription runs with
+  `HF_HUB_OFFLINE=1`. Proven on the VM: a 70 s video took 1m57s
+  (8 s real work, the rest network waiting through the egress
+  proxy) before, ~10 s after. When the model is NOT cached yet,
+  offline mode stays off so the first download can still happen.
+  (This closes the candidate fix noted in v0.1.11.)
+- **MCP smoke test timeout** (`test/mcp-smoke.mjs`): the
+  `clip_video` call now passes `{ timeout: 300000 }` per request.
+  The SDK default is 60 s and there is no client-level timeout
+  option in SDK 1.32.2 (a constructor `requestTimeout` is silently
+  ignored). The full pipeline legitimately takes minutes on a
+  loaded VM.
+
+### Verified (VM only, 2026-12-05)
+- `npm run build` clean; `npm test` green (MCP smoke: 1 clip,
+  score 79, "Sunlight looks white, but it is really a mix of many
+  colors"). Note: the VM load average hit 24 during the session
+  (other agents running), so transcribe alone took ~2.5 min wall
+  time; the 300 s test timeout covers that.
+- **End-to-end relay loop (simulated phone):** prompt "pakai
+  caption pop" → hook woke the worker → worker posted a
+  `setCaptionStyle` tool call → simulated phone executed it →
+  clip-01 `.ass` Style line changed 44 → 64 (pop applied) →
+  worker posted the final answer ("Selesai! Gaya caption diganti
+  ke pop dan semua klip di-render ulang.") → phone received it.
+  Turn took ~90 s. Exit 0.
+- **Fallback test:** mailbox down → turn returns `unreachable`,
+  prompt saved to `relay-pending.json`, offline matcher still
+  handles the same prompt (switched to neon, `.ass` verified).
+- **Mailbox unit check:** GET `/next` returns the prompt then
+  404; POST `/reply` + poll returns the final answer; wrong token
+  → 401.
+
+### Known behaviour / still needs phone acceptance
+- The loop above used a **simulated phone** (mailbox on VM
+  loopback). Still unproven: the real Lumia Agent chat on Termux
+  in online mode, the phone's mailbox binding its Tailscale IP
+  (100.125.253.83) and being reachable from the VM via the tunnel
+  proxy, and the real Tailscale path end to end.
+- Timed-out smoke tests leave orphaned `whisper-cli` / python
+  transcribers running (the MCP client times out but the server
+  keeps working); they must be killed by hand. The 300 s timeout
+  makes this rarer, but it is not fixed.
+
 ## [0.1.11] - 2026-12-05
 
 ### Added

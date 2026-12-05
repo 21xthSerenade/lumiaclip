@@ -215,6 +215,20 @@ Indonesian. Supported intents:
 | "export" / "export semua" | Confirm (export) all remaining clips |
 | "captions bigger" / "captions smaller" | Caption size ±8 px (min 28, max 64), re-render |
 | "help" / "bantuan" / "quit" / "keluar" | List intents / leave the chat |
+| "online" / "offline" | **Agent Relay (v0.1.12, opt-in):** `online` starts the phone's mailbox server and sends free-form prompts to Hoshilily on the VM; `offline` stops it and returns to the offline matcher. Default is offline. |
+| "resend" | Re-send the last prompt saved after a failed relay turn (saved in `~/.config/lumiaclip/relay-pending.json`, no auto-retry) |
+
+**Agent Relay (v0.1.12).** In online mode the chat is no longer limited
+to the intents above: type anything and Hoshilily (the cloud agent)
+reasons with AGENTS.md + SKILL.md and sends back a tool call or an
+answer. v1 can only do one thing: **change the caption style**
+(switch preset, or size ±8 px). The phone executes the tool call
+locally and re-renders the clips. If the VM is unreachable for 120 s,
+the chat says so plainly and falls back to the offline matcher; the
+prompt is saved for manual resend. The relay needs `relayToken` in
+`~/.config/lumiaclip/config.json` (never share it, never commit it).
+Full design: `docs/relay-design.md`. A preset switch also resets the
+caption size to that preset's own size (e.g. pop = 64 px).
 
 If Lumia Agent cannot do something, it says so in plain language and lists
 what it CAN do. Never invent a capability. If there is no transcript, it
@@ -223,7 +237,7 @@ moment exists, it says so.
 
 ## 8. MCP tools (exact — 7 tools)
 
-Server: `lumiaclip` v0.1.2, stdio transport. Start: `npm run mcp` or the
+Server: `lumiaclip` v0.1.12, stdio transport. Start: `npm run mcp` or the
 `lumiaclip-mcp` bin. Config for Claude/Cursor/etc. (also printed by menu 7,
 Connect AI Agent):
 

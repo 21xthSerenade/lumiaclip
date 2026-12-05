@@ -39,6 +39,15 @@ export type StringKey =
   | "rejectedClip"
   | "chatWelcome"
   | "chatPrompt"
+  | "relayOnline"
+  | "relayOffline"
+  | "relayNotConfigured"
+  | "relayThinking"
+  | "relayUnreachable"
+  | "relaySaved"
+  | "relayNoPending"
+  | "relayMailboxFailed"
+  | "relayResent"
   | "queueTitle"
   | "noChatJob"
   | "previewOpen"
@@ -101,6 +110,15 @@ const STRINGS: Record<ProgramLanguage, Record<StringKey, string>> = {
     rejectedClip: "Rejected, kept in staging",
     chatWelcome: "Chat with Lumia Agent about the last clip job. Type 'help' for what I can do, 'quit' to leave.",
     chatPrompt: "you",
+    relayOnline: "Relay online: free prompts go to Hoshilily (about 30-60 seconds per step). Type 'offline' to go back to offline mode.",
+    relayOffline: "Relay offline. Back to the built-in offline commands.",
+    relayNotConfigured: "Relay is not set up yet. Add relayToken to ~/.config/lumiaclip/config.json (ask Hoshilily for the steps), then type 'online' again.",
+    relayThinking: "Hoshilily is thinking…",
+    relayUnreachable: "Hoshilily is unreachable (the VM may be restarting). Falling back to offline mode. Your prompt was saved — type 'resend' to try again when the VM is back.",
+    relaySaved: "Prompt saved. Type 'resend' to try again later.",
+    relayNoPending: "No saved prompt to resend.",
+    relayMailboxFailed: "Could not start the relay mailbox on this phone (port busy or no network). Relay stays offline.",
+    relayResent: "Resending your saved prompt…",
     queueTitle: "Queue",
     noChatJob: "No clip job yet. Clip a video first, then come back to chat.",
     previewOpen: "Open in video player",
@@ -163,6 +181,15 @@ const STRINGS: Record<ProgramLanguage, Record<StringKey, string>> = {
     rejectedClip: "Ditolak, tetap di staging",
     chatWelcome: "Chat dengan Lumia Agent soal hasil clip terakhir. Ketik 'bantuan' untuk melihat yang aku bisa, 'keluar' untuk selesai.",
     chatPrompt: "kamu",
+    relayOnline: "Relay online: prompt bebas diteruskan ke Hoshilily (sekitar 30-60 detik per langkah). Ketik 'offline' untuk kembali ke mode offline.",
+    relayOffline: "Relay offline. Kembali ke perintah offline biasa.",
+    relayNotConfigured: "Relay belum diatur. Tambahkan relayToken ke ~/.config/lumiaclip/config.json (tanya Hoshilily caranya), lalu ketik 'online' lagi.",
+    relayThinking: "Hoshilily lagi mikir…",
+    relayUnreachable: "Hoshilily tidak terjangkau (VM mungkin lagi restart). Kembali ke mode offline. Prompt kamu sudah disimpan — ketik 'resend' untuk coba lagi kalau VM sudah hidup.",
+    relaySaved: "Prompt disimpan. Ketik 'resend' untuk coba lagi nanti.",
+    relayNoPending: "Tidak ada prompt tersimpan untuk dikirim ulang.",
+    relayMailboxFailed: "Mailbox relay tidak bisa jalan di HP ini (port sibuk atau tidak ada jaringan). Relay tetap offline.",
+    relayResent: "Mengirim ulang prompt yang tersimpan…",
     queueTitle: "Antrean",
     noChatJob: "Belum ada hasil clip. Clip video dulu, baru balik ke chat.",
     previewOpen: "Buka di pemutar video",

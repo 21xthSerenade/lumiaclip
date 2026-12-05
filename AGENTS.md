@@ -14,13 +14,20 @@ LumiaClip turns a long video into short vertical clips. Free and open source.
 Pipeline: **download/transcribe → find the best moments → cut 9:16 clips →
 burn in captions → generate title, description, SEO tags, thumbnail → export.**
 
-Three ways to use it:
+Three ways to use it, plus the relay:
 
 1. **CLI** — interactive `lumia` menu, or direct `lumia clip ...` commands.
 2. **Web UI (localhost)** — v0.2.0, not built yet. Do not start it in v0.1.0.
 3. **AI agent (MCP)** — the `lumiaclip-mcp` stdio server. The in-product AI
    is called **Lumia Agent**. An agent with its own VM clones this repo,
    runs `npm install`, and the MCP server auto-connects.
+4. **Agent Relay (v0.1.12)** — free-form chat with Hoshilily (the cloud
+   agent) from inside the CLI chat: the phone hosts a mailbox server, the
+   VM polls it with the `lumia-relay` hook, a worker reasons and sends back
+   a tool call or an answer. Opt-in per chat session (`online` /
+   `offline`), 120 s timeout, offline-matcher fallback, v1 tool
+   allowlist is `setCaptionStyle` only. See §11 and
+   `docs/relay-design.md`. No paid API, no local LLM.
 
 ## 2. What LumiaClip is NOT (hard rules)
 
@@ -46,7 +53,7 @@ Three ways to use it:
 | Language | TypeScript 5.6, Node.js **>= 20**, ESM (`"type": "module"`) | One language for CLI + MCP + web later |
 | MCP | `@modelcontextprotocol/sdk` ^1.17.0, stdio transport | Official SDK; agents connect over stdio |
 | Video | **ffmpeg** via subprocess (never a native binding) | Available everywhere, scriptable |
-| Transcription | **faster-whisper** via `python/transcribe.py` (subprocess), **whisper.cpp** binary via `src/transcribe.ts` (subprocess) | Free, local, word-timed; no API key. Auto-select: faster-whisper → whisper.cpp → no-transcriber fallback. Override: `LUMIA_TRANSCRIBER=faster-whisper\|whisper-cpp\|none` |
+| Transcription | **faster-whisper** via `python/transcribe.py` (subprocess), **whisper.cpp** binary via `src/transcribe.ts` (subprocess) | Free, local, word-timed; no API key. Auto-select: faster-whisper → whisper.cpp → no-transcriber fallback. Override: `LUMIA_TRANSCRIBER=faster-whisper\|whisper-cpp\|none`. When the faster-whisper model is already cached, transcription runs with `HF_HUB_OFFLINE=1` so the HuggingFace revision check never stalls on a slow proxy (proven: 1m57s → ~10s on the VM); when not cached yet, offline mode stays off so the first download works |
 | Download | **yt-dlp** via subprocess | YouTube, Twitch, Kick, other streaming sites |
 | Runtime deps | Only `@modelcontextprotocol/sdk` | Everything else is Node built-ins + subprocesses |
 | Dev deps | `typescript`, `@types/node` | |
@@ -75,6 +82,8 @@ lumiaclip/
 │   │                    # `--help`, runs the interactive menu or direct mode
 │   ├── cli.ts           # Interactive menu, direct mode, settings, results screen
 │   ├── chat.ts          # In-CLI chat with Lumia Agent (corrections, instructions)
+│   ├── relay.ts         # Agent Relay v0.1.12: phone-side mailbox server +
+│   │                    # client (online chat), tool-call executor, pending prompts
 │   ├── doctor.ts        # `lumia doctor`: dependency checks + plain-language fixes
 │   ├── mcp.ts           # MCP server + 7 tools (see §12)
 │   ├── config.ts        # Defaults, platform presets, config file load/save
@@ -101,7 +110,8 @@ lumiaclip/
 │   ├── mcp-smoke.mjs    # MCP smoke test (run: npm test)
 │   └── pty-drive.py     # PTY driver for the interactive CLI (see §14, item 5)
 └── docs/
-    └── DESIGN.md        # Web UI design direction (v0.2.0, reference only)
+    ├── DESIGN.md        # Web UI design direction (v0.2.0, reference only)
+    └── relay-design.md  # Agent Relay design + Phase 1 build status (as built)
 ```
 
 **File rules:**
@@ -153,6 +163,7 @@ Config file: `~/.config/lumiaclip/config.json`. Created on first run.
 | `parallelJobs` | `1` | How many clips render at once (see warning below) |
 | `captionStyle` | `"highlight"` | Caption preset: `highlight`, `neon`, `pop`, `classic`, `minimal` |
 | `captionOffsetMs` | `0` | Caption timing shift in ms (-500 to 500) |
+| `relayToken` | *(none)* | Agent Relay token (v0.1.12, opt-in). Random hex, set once; the phone's mailbox server requires it as `Authorization: Bearer <token>`. Never commit it, never print it. The VM copy lives at `~/lumiaclip-relay/token` (mode 600). There is no `relayUrl` key: the phone never connects to the VM (the VM cannot receive inbound connections), so the URL is not configurable. |
 
 **Parallel warning:** when the user raises `parallelJobs`, the CLI must show
 a warning that it needs higher specs (CPU/RAM) and fast internet for link
@@ -502,10 +513,34 @@ instruct. Supported intents (English and Indonesian):
 - Anything else → a plain-language reply explaining what Lumia Agent can
   do here (list the intents above). Never invent a capability.
 
+**Agent Relay (v0.1.12, opt-in).** The same chat has an online mode:
+free-form prompts go to Hoshilily on the VM instead of the offline
+matcher. Commands (work in either language):
+
+- `"online"` → start the phone's mailbox server and send prompts via
+  the relay. Falls back to offline with a plain message if the VM is
+  unreachable for 120 s.
+- `"offline"` → stop the mailbox server, back to the offline matcher.
+- `"resend"` → re-send the last prompt saved in
+  `~/.config/lumiaclip/relay-pending.json` (failed prompts are saved,
+  never auto-retried in Phase 1).
+
+Relay rules (exact, do not extend without a new release): the phone
+hosts the mailbox (`src/relay.ts`, Tailscale IP, port 8787, Bearer
+`relayToken`); the VM polls it with the `lumia-relay` hook (10 s) and a
+worker posts back a tool call or a final answer; the phone executes
+tool calls locally with the same helpers as the offline matcher
+(`applyCaptionStyle` / `applyCaptionSizeDelta` in `chat.ts`). v1
+allowlist is **`setCaptionStyle` only** — preset switch or size ±8 px.
+The worker never emits other tools or shell commands. Protocol v1
+(`prompt` / `tool-call` / `result` / `final`, each file carries `v: 1`);
+a result reuses its prompt's id, so the hook dedupes by `(kind, id)`.
+Full design + build status: `docs/relay-design.md`.
+
 ## 12. MCP server (exact tool list)
 
 Server name `lumiaclip`, version = `VERSION` in `config.ts` (currently
-`0.1.11`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
+`0.1.12`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
 Seven tools, in `src/mcp.ts`:
 
 | Tool | Purpose |

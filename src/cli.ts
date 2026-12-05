@@ -15,6 +15,7 @@ import { CAPTION_PRESET_LIST } from "./clip.js";
 import { runDoctor } from "./doctor.js";
 import { PLATFORMS, VERSION, loadConfig, platformById, repoRoot, saveConfig } from "./config.js";
 import { t } from "./i18n.js";
+import { loadPendingPrompts, mailbox, relayConfigured, runRelayTurn, takePendingPrompt } from "./relay.js";
 import { exportAll, finalizeRun, findResumableRun, listProjects, printProgress, runPipeline, runQueue, swapThumbnail } from "./pipeline.js";
 import { openInPlayer, renderFramePreview } from "./preview.js";
 import { resultsScreen } from "./results.js";
@@ -428,10 +429,98 @@ async function chatSession(rl: RL, cfg: LumiaConfig): Promise<void> {
   console.log(`${panel("Lumia Agent", [
     t(lang, "chatWelcome"),
     `Job: ${result.source} — ${result.clips.length} clips, ${result.platform} / ${result.mode}`,
+    `Relay: ${relayConfigured(cfg) ? "configured (type 'online' for free prompts)" : "not configured (offline commands only)"}`,
   ])}`);
+  // Relay online mode (v0.1.12, Phase 1): opt-in per chat session,
+  // default stays offline. "online" routes free prompts to Hoshilily
+  // on the VM; "offline" goes back to the built-in matcher.
+  let online = false;
   for (;;) {
     const msg = await ask(rl, `\n${teal(t(lang, "chatPrompt"))} › `);
     if (!msg) continue;
+    const lower = msg.trim().toLowerCase();
+    if (lower === "online") {
+      if (!relayConfigured(cfg)) {
+        console.log(`\n${t(lang, "relayNotConfigured")}`);
+        continue;
+      }
+      // Start the mailbox server on this phone: the VM polls it, the
+      // phone never calls the VM (the VM cannot receive inbound
+      // connections). If the bind fails, say so and stay offline.
+      try {
+        const address = await mailbox.start(cfg);
+        console.log(dim(`Relay mailbox: ${address} (the VM polls here)`));
+      } catch {
+        console.log(`\n${t(lang, "relayMailboxFailed")}`);
+        continue;
+      }
+      online = true;
+      console.log(`\n${t(lang, "relayOnline")}`);
+      const pending = loadPendingPrompts();
+      if (pending.length > 0) {
+        console.log(dim(`${pending.length} saved prompt(s) waiting — type 'resend' to try again.`));
+      }
+      continue;
+    }
+    if (lower === "offline") {
+      online = false;
+      mailbox.stop();
+      console.log(`\n${t(lang, "relayOffline")}`);
+      continue;
+    }
+    if (lower === "resend") {
+      if (!online) {
+        console.log(`\n${t(lang, "relayOffline")}`);
+        continue;
+      }
+      const saved = takePendingPrompt();
+      if (!saved) {
+        console.log(`\n${t(lang, "relayNoPending")}`);
+        continue;
+      }
+      console.log(`\n${t(lang, "relayResent")}`);
+      const turn = await runRelayTurn(cfg, saved.text, result, lang, {
+        lastJob: `${result.source} — ${result.clips.length} clips, ${result.platform} / ${result.mode}`,
+        version: VERSION,
+        lang,
+      });
+      if (turn.ok) {
+        console.log(`\n${turn.answer ?? ""}`);
+      } else {
+        online = false;
+        console.log(`\n${t(lang, "relayUnreachable")}`);
+      }
+      if (turn.changed) {
+        const fresh = latestResult(cfg);
+        if (fresh) Object.assign(result, fresh);
+        console.log(dim("Run updated. Type 'show clips' to review, 'export' when ready."));
+      }
+      continue;
+    }
+    if (online) {
+      console.log(`\n${dim(t(lang, "relayThinking"))}`);
+      const turn = await runRelayTurn(cfg, msg, result, lang, {
+        lastJob: `${result.source} — ${result.clips.length} clips, ${result.platform} / ${result.mode}`,
+        version: VERSION,
+        lang,
+      });
+      if (turn.ok) {
+        console.log(`\n${turn.answer ?? ""}`);
+      } else {
+        // VM unreachable: say so plainly, fall back to offline mode.
+        online = false;
+        console.log(`\n${t(lang, "relayUnreachable")}`);
+        if (turn.reason === "too-many-steps") {
+          console.log(dim("The relay took too many steps; your prompt was saved."));
+        }
+      }
+      if (turn.changed) {
+        const fresh = latestResult(cfg);
+        if (fresh) Object.assign(result, fresh);
+        console.log(dim("Run updated. Type 'show clips' to review, 'export' when ready."));
+      }
+      continue;
+    }
     const reply = await handleChatMessage(msg, result, lang);
     if (reply.text === "__EXPORT_ALL__") {
       const final = exportAll(result);
@@ -450,7 +539,10 @@ async function chatSession(rl: RL, cfg: LumiaConfig): Promise<void> {
       continue;
     }
     console.log(`\n${reply.text}`);
-    if (reply.quit) return;
+    if (reply.quit) {
+      mailbox.stop();
+      return;
+    }
     if (reply.changed) {
       // Reload the (possibly rebuilt) run so the next message sees new state.
       const fresh = latestResult(cfg);

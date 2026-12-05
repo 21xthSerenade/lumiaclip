@@ -11,6 +11,8 @@ export interface RunOptions {
    * for yt-dlp and whisper-cli, so both streams are forwarded — callers
    * filter for the lines they care about. */
   onProgress?: (line: string) => void;
+  /** Extra environment variables for the child (merged over process.env). */
+  env?: NodeJS.ProcessEnv;
 }
 
 /** Children currently running, so a Ctrl+C handler can kill them. */
@@ -35,7 +37,10 @@ export function runCmd(
   opts: RunOptions = {},
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(cmd, args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, ...opts.env },
+    });
     runningChildren.add(child);
     const done = (): void => {
       runningChildren.delete(child);
