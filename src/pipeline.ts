@@ -11,6 +11,7 @@ import { platformById } from "./config.js";
 import { resolveInput } from "./download.js";
 import { transcribe } from "./transcribe.js";
 import type {
+  CaptionStyle,
   ClipMode,
   ContentLanguage,
   Moment,
@@ -31,6 +32,8 @@ export interface PipelineOptions {
   autoMaxClips: number;
   /** How many clips are built in parallel (default 1 = sequential). */
   parallelJobs?: number;
+  /** Caption style for the clips (default "highlight"). */
+  captionStyle?: CaptionStyle;
   onProgress?: (stage: string, done: number, total: number) => void;
 }
 
@@ -133,6 +136,7 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
       platform: platform.id,
       workDir: runDir,
       clipPrefix: "clip",
+      captionStyle: opts.captionStyle ?? "highlight",
     });
     built++;
     progress("clip", 3 + (built / moments.length) * 2, 5);
@@ -156,6 +160,7 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
     outputDir: runDir,
     warnings,
     createdAt: new Date().toISOString(),
+    captionStyle: opts.captionStyle ?? "highlight",
   };
   saveResult(result);
   return result;
@@ -192,6 +197,8 @@ export interface RebuildChanges {
   length?: number;
   /** New caption font size. */
   captionSize?: number;
+  /** New caption style ("highlight" or "classic"). */
+  captionStyle?: CaptionStyle;
   /** New title (also regenerates the thumbnail). */
   title?: string;
 }
@@ -233,6 +240,7 @@ export async function rebuildClip(
     workDir: result.outputDir,
     clipPrefix: "clip",
     captionSize: changes.captionSize ?? clip.captionSize,
+    captionStyle: changes.captionStyle ?? clip.captionStyle ?? result.captionStyle ?? "highlight",
     titleOverride: changes.title,
   });
   // Keep the original score unless the moment changed.

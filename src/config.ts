@@ -71,6 +71,7 @@ export function defaultConfig(): LumiaConfig {
     autoMaxClips: 5,
     interface: "cli",
     parallelJobs: 1,
+    captionStyle: "highlight",
   };
 }
 

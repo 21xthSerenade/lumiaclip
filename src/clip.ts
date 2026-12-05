@@ -2,12 +2,42 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ClipAsset, Moment, Transcript } from "./types.js";
+import type { CaptionStyle, ClipAsset, Moment, Transcript } from "./types.js";
 import { probeSize, runCmd } from "./util.js";
 import { makeDescription, makeTags, makeTitle } from "./metadata.js";
 
 const FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
 const FONT_REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+
+/**
+ * UNIVERSAL SAFE ZONE — one conservative zone for ALL platforms
+ * (TikTok, YouTube Shorts, Instagram Reels, Facebook Reels), so no
+ * per-platform setup is needed. Values are fractions of the 720x1280
+ * vertical frame:
+ *   - left 8% / right 82%: clears the right-side action buttons
+ *     (like, comment, share rail) on every platform.
+ *   - top 14% / bottom 70%: clears the top UI and the bottom bar
+ *     (video description, action buttons, progress bar).
+ * All burned-in text (captions, thumbnail title) stays inside this band.
+ */
+export const SAFE_ZONE = {
+  /** Fraction of width: text starts here. */
+  left: 0.08,
+  /** Fraction of width: text ends here. */
+  right: 0.82,
+  /** Fraction of height: text starts here. */
+  top: 0.14,
+  /** Fraction of height: text ends here. */
+  bottom: 0.70,
+  /** Frame size the zone is defined for. */
+  width: 720,
+  height: 1280,
+} as const;
+
+/** Bottom edge of the safe band in px (classic captions sit on this line). */
+export const SAFE_BOTTOM_Y = Math.round(SAFE_ZONE.height * SAFE_ZONE.bottom); // 896
+/** Side margins in px, so text never touches the left edge or the right rail. */
+export const SAFE_MARGIN_X = Math.round(SAFE_ZONE.width * SAFE_ZONE.left); // 58
 
 function assTime(sec: number): string {
   const h = Math.floor(sec / 3600);
@@ -20,14 +50,35 @@ function escapeAss(text: string): string {
   return text.replace(/\\/g, "\\\\").replace(/\{/g, "\\{").replace(/\}/g, "\\}");
 }
 
-/** Build an .ass subtitle file from Whisper words inside [start, end]. */
+/**
+ * Build an .ass subtitle file from Whisper words inside [start, end].
+ *
+ * Styles:
+ * - "classic": whole-line captions, bottom-centre, raised so the text sits
+ *   on the safe-zone bottom edge (MarginV = 1280 - 896 = 384), clear of the
+ *   bottom UI bar on every platform.
+ * - "highlight" (default, TikTok style): word-by-word karaoke — the word
+ *   being spoken turns yellow while the rest stays white — centred in the
+ *   middle band (Alignment 5), so it never collides with the right rail
+ *   or the bottom bar. Chunks of up to 4 words at a time.
+ */
 export function buildAss(
   transcript: Transcript,
   start: number,
   end: number,
   outPath: string,
   fontSize = 44,
+  captionStyle: CaptionStyle = "highlight",
 ): string {
+  const isHighlight = captionStyle === "highlight";
+  // Alignment: 2 = bottom-centre (classic), 5 = middle-centre (highlight).
+  // MarginV for classic lifts the text to the safe-zone bottom edge.
+  const alignment = isHighlight ? 5 : 2;
+  const marginV = isHighlight ? 0 : SAFE_ZONE.height - SAFE_BOTTOM_Y; // 384
+  // Karaoke: words start white (SecondaryColour) and turn yellow
+  // (PrimaryColour) as they are spoken.
+  const primary = isHighlight ? "&H0000FFFF" : "&H00FFFFFF";
+  const secondary = isHighlight ? "&H00FFFFFF" : "&H000000FF";
   const lines: string[] = [
     "[Script Info]",
     "ScriptType: v4.00+",
@@ -36,7 +87,7 @@ export function buildAss(
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Default,DejaVu Sans,${fontSize},&H00FFFFFF,&H000000FF,&H80000000,&H80000000,1,0,0,0,100,100,0,0,1,2,0,2,20,20,120,1`,
+    `Style: Default,DejaVu Sans,${fontSize},${primary},${secondary},&H80000000,&H80000000,1,0,0,0,100,100,0,0,1,2,0,${alignment},${SAFE_MARGIN_X},${SAFE_MARGIN_X},${marginV},1`,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -56,6 +107,22 @@ export function buildAss(
       const s = Math.max(0, seg.start - start);
       const e = Math.min(end - start, seg.end - start);
       lines.push(`Dialogue: 0,${assTime(s)},${assTime(e)},Default,,0,0,0,,${escapeAss(seg.text)}`);
+    }
+  } else if (isHighlight) {
+    // Word-by-word highlight: each word gets a karaoke tag with its
+    // duration in centiseconds; the line spans the whole chunk.
+    const CHUNK = 4;
+    for (let i = 0; i < words.length; i += CHUNK) {
+      const chunk = words.slice(i, i + CHUNK);
+      const s = Math.max(0, chunk[0].start - start);
+      const e = Math.min(end - start, chunk[chunk.length - 1].end - start);
+      const text = chunk
+        .map((w) => {
+          const cs = Math.max(1, Math.round((w.end - w.start) * 100));
+          return `{\\k${cs}}${escapeAss(w.word.trim())}`;
+        })
+        .join(" ");
+      lines.push(`Dialogue: 0,${assTime(s)},${assTime(e)},Default,,0,0,0,,${text}`);
     }
   } else {
     const CHUNK = 6;
@@ -128,7 +195,9 @@ export async function cutClip(
   await runCmd("ffmpeg", args, { timeoutMs: 20 * 60 * 1000 });
 }
 
-/** Extract a thumbnail: best frame near the middle + title text overlay. */
+/** Extract a thumbnail: best frame near the middle + title text overlay.
+ * The title box sits inside the universal safe zone (y 700-880, inside the
+ * 179-896 safe band), clear of the right rail and the bottom UI bar. */
 export async function makeThumbnail(
   sourceFile: string,
   atSeconds: number,
@@ -138,8 +207,8 @@ export async function makeThumbnail(
   const short = title.length > 42 ? title.slice(0, 39) + "..." : title;
   const vf =
     `scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,` +
-    `drawbox=y=880:color=black@0.55:width=720:height=220:t=fill,` +
-    `drawtext=fontfile=${FONT}:text='${escapeDrawtext(short)}':fontsize=44:fontcolor=white:x=(w-text_w)/2:y=920:borderw=2:bordercolor=black`;
+    `drawbox=y=700:color=black@0.55:width=720:height=180:t=fill,` +
+    `drawtext=fontfile=${FONT}:text='${escapeDrawtext(short)}':fontsize=44:fontcolor=white:x=(w-text_w)/2:y=730:borderw=2:bordercolor=black`;
   await runCmd("ffmpeg", [
     "-y",
     "-ss",
@@ -163,6 +232,8 @@ export interface ClipBuildOptions {
   clipPrefix: string;
   /** Caption font size in px (default 44). The agent chat can change this. */
   captionSize?: number;
+  /** Caption style: "highlight" (word-by-word, TikTok style) or "classic". */
+  captionStyle?: CaptionStyle;
   /** Optional title override (used by the agent chat "change title" command). */
   titleOverride?: string;
 }
@@ -180,8 +251,9 @@ export async function buildClip(
   const thumbFile = join(opts.workDir, `${name}-thumb.jpg`);
 
   const hasWords = opts.transcript.segments.length > 0;
+  const style = opts.captionStyle ?? "highlight";
   const assPath = hasWords
-    ? buildAss(opts.transcript, moment.start, moment.end, assFile, opts.captionSize ?? 44)
+    ? buildAss(opts.transcript, moment.start, moment.end, assFile, opts.captionSize ?? 44, style)
     : null;
 
   await cutClip(opts.sourceFile, moment.start, duration, assPath, videoFile);
@@ -212,5 +284,6 @@ export async function buildClip(
     text: text.slice(0, 500),
     exported: false,
     captionSize: opts.captionSize ?? 44,
+    captionStyle: style,
   };
 }

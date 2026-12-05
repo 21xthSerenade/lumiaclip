@@ -18,7 +18,7 @@
 //   "quit" / "keluar"          -> leave the chat
 
 import { pickMoments } from "./analyze.js";
-import { loadTranscript, rebuildClip } from "./pipeline.js";
+import { loadTranscript, rebuildClip, saveResult } from "./pipeline.js";
 import type { RunResult } from "./types.js";
 
 export interface ChatReply {
@@ -32,6 +32,7 @@ export interface ChatReply {
 const HELP_EN = [
   "Lumia Agent can fix the last clip job. Try:",
   '  "make the captions bigger" / "make the captions smaller"',
+  '  "use highlight captions" / "use classic captions"',
   '  "use the second-best moment for clip 2"',
   '  "make clip 2 60 seconds"',
   '  "change the title of clip 1 to My New Title"',
@@ -44,6 +45,7 @@ const HELP_EN = [
 const HELP_ID = [
   "Lumia Agent bisa memperbaiki hasil clip terakhir. Coba:",
   '  "caption lebih besar" / "caption lebih kecil"',
+  '  "pakai caption highlight" / "pakai caption klasik"',
   '  "pakai momen terbaik kedua untuk klip 2"',
   '  "klip 2 jadi 60 detik"',
   '  "ganti judul klip 1 jadi Judul Baru"',
@@ -81,6 +83,26 @@ export async function handleChatMessage(
   }
   if (/^(export|export semua|export all|confirm all)/.test(lower)) {
     return { text: "__EXPORT_ALL__", changed: true };
+  }
+
+  // Caption style: "use highlight captions" / "use classic captions".
+  const styleMatch = lower.match(/caption[s]?\s+(highlight|klasik|classic|biasa)/) ??
+    lower.match(/(highlight|classic|klasik)\s+caption[s]?/) ??
+    lower.match(/gaya caption\s+(highlight|klasik|classic|biasa)/);
+  if (styleMatch) {
+    const raw = styleMatch[1];
+    const style = raw === "highlight" ? "highlight" : "classic";
+    for (const clip of result.clips) {
+      await rebuildClip(result, clip.index, { captionStyle: style });
+    }
+    result.captionStyle = style;
+    saveResult(result);
+    return {
+      text: id
+        ? `Gaya caption diganti ke ${style === "highlight" ? "highlight (kata-per-kata)" : "klasik (bawah)"} dan semua klip di-render ulang.`
+        : `Caption style switched to ${style} and all clips re-rendered.`,
+      changed: true,
+    };
   }
 
   // Captions bigger / smaller (applies to every clip in the run).

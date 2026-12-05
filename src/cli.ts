@@ -16,7 +16,7 @@ import { t } from "./i18n.js";
 import { exportAll, finalizeRun, printProgress, runPipeline, runQueue } from "./pipeline.js";
 import { openInPlayer, renderFramePreview } from "./preview.js";
 import { resultsScreen } from "./results.js";
-import type { ClipMode, ContentLanguage, LumiaConfig, PlatformId, ProgramLanguage, RunResult } from "./types.js";
+import type { CaptionStyle, ClipMode, ContentLanguage, LumiaConfig, PlatformId, ProgramLanguage, RunResult } from "./types.js";
 import { bold, dim, fail, green, ok, panel, teal, warn } from "./style.js";
 import { formatSeconds } from "./util.js";
 
@@ -202,6 +202,7 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<"menu" | "again"> {
     `  Platform: ${preset.name} (max ${preset.maxClipSeconds}s per clip)`,
     `  Mode:     ${mode}${length ? ` (${length}s)` : ""}`,
     `  Language: ${contentLanguage}`,
+    `  Captions: ${cfg.captionStyle ?? "highlight"} (universal safe zone: middle band, clear of buttons + bottom bar)`,
     `  Output:   ${cfg.outputDir}`,
   ])}`);
   const go = await ask(rl, "Run? [Y/n]: ");
@@ -223,6 +224,7 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<"menu" | "again"> {
         outputDir: cfg.outputDir,
         autoMaxClips: cfg.autoMaxClips,
         parallelJobs: cfg.parallelJobs,
+        captionStyle: cfg.captionStyle ?? "highlight",
         onProgress: (stage, done, total) => printProgress(stage, done, total),
       });
       statuses[i] = "done";
@@ -269,11 +271,12 @@ async function settingsMenu(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
       `  5. Max clips (AUTO mode): ${cfg.autoMaxClips}`,
       `  6. Interface:             ${cfg.interface}${cfg.interface === "web" ? ` (${t(lang, "interfaceNote")})` : ""}`,
       `  7. Parallel jobs:         ${cfg.parallelJobs} clip${cfg.parallelJobs > 1 ? "s" : ""} at a time`,
-      `  8. Back`,
+      `  8. Caption style:         ${cfg.captionStyle ?? "highlight"} (highlight = word-by-word, classic = bottom captions)`,
+      `  9. Back`,
     ])}`);
-    const raw = await ask(rl, `${t(lang, "promptChoice")} [1-8]: `);
+    const raw = await ask(rl, `${t(lang, "promptChoice")} [1-9]: `);
     const choice = parseInt(raw, 10);
-    if (choice === 8 || Number.isNaN(choice)) return cfg;
+    if (choice === 9 || Number.isNaN(choice)) return cfg;
     let next = { ...cfg };
     if (choice === 1) {
       const ids = Object.keys(PLATFORMS) as PlatformId[];
@@ -307,6 +310,13 @@ async function settingsMenu(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
         if (n > 1) console.log(`\n${warn(t(lang, "parallelWarning"))}`);
         next.parallelJobs = n;
       }
+    } else if (choice === 8) {
+      const n = await pickNumber(rl, "Caption style", [
+        "Highlight — word-by-word, TikTok style (default)",
+        "Classic — whole-line captions at the bottom",
+      ]);
+      if (n === 1) next.captionStyle = "highlight";
+      else if (n === 2) next.captionStyle = "classic";
     } else {
       console.log(fail(t(lang, "invalidChoice")));
       continue;
@@ -432,10 +442,11 @@ export interface DirectArgs {
   mode: ClipMode;
   length?: number;
   lang: ContentLanguage;
+  captionStyle?: CaptionStyle;
 }
 
 export function parseDirectArgs(argv: string[]): DirectArgs | null {
-  // lumia clip <input...> [--platform tiktok] [--mode auto|30|60|mixed] [--lang en|id]
+  // lumia clip <input...> [--platform tiktok] [--mode auto|30|60|mixed] [--lang en|id] [--caption-style highlight|classic]
   if (argv[0] !== "clip" || argv.length < 2) return null;
   const out: DirectArgs = { inputs: [], platform: "tiktok", mode: "auto", lang: "en" };
   let i = 1;
@@ -449,6 +460,10 @@ export function parseDirectArgs(argv: string[]): DirectArgs | null {
     else if (a === "--mode" && argv[i + 1]) out.mode = argv[++i] as ClipMode;
     else if (a === "--lang" && argv[i + 1]) out.lang = argv[++i] as ContentLanguage;
     else if (a === "--length" && argv[i + 1]) out.length = parseInt(argv[++i], 10);
+    else if (a === "--caption-style" && argv[i + 1]) {
+      const s = argv[++i];
+      if (s === "highlight" || s === "classic") out.captionStyle = s;
+    }
   }
   if (out.inputs.length === 0) return null;
   return out;
@@ -465,6 +480,7 @@ export async function runDirect(args: DirectArgs): Promise<number> {
       outputDir: cfg.outputDir,
       autoMaxClips: cfg.autoMaxClips,
       parallelJobs: cfg.parallelJobs,
+      captionStyle: args.captionStyle ?? cfg.captionStyle ?? "highlight",
       onProgress: (stage, done, total) => printProgress(stage, done, total),
     });
     for (const run of runs) {

@@ -17,6 +17,11 @@ export interface PlatformPreset {
 
 export type ClipMode = "auto" | "30" | "60" | "mixed";
 
+/** Caption style: "highlight" = word-by-word highlight (popular TikTok
+ * style, current word highlighted as it is spoken); "classic" = whole-line
+ * captions at the bottom. Both stay inside the universal safe zone. */
+export type CaptionStyle = "highlight" | "classic";
+
 export type ContentLanguage = "en" | "id";
 export type ProgramLanguage = "en" | "id";
 
@@ -32,6 +37,8 @@ export interface LumiaConfig {
   interface: "cli" | "web";
   /** How many clips are built in parallel per run (default 1). */
   parallelJobs: number;
+  /** Caption style for clips (default "highlight", the TikTok style). */
+  captionStyle: CaptionStyle;
 }
 
 export interface TranscriptWord {
@@ -80,6 +87,8 @@ export interface ClipAsset {
   exported: boolean;
   /** Caption font size used for this clip (default 44). */
   captionSize: number;
+  /** Caption style used for this clip. */
+  captionStyle: CaptionStyle;
 }
 
 export interface RunResult {
@@ -97,6 +106,8 @@ export interface RunResult {
   outputDir: string;
   warnings: string[];
   createdAt: string;
+  /** Caption style used for this run's clips. */
+  captionStyle: CaptionStyle;
 }
 
 export interface LumiaError extends Error {

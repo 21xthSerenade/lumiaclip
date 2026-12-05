@@ -144,8 +144,9 @@ server.tool(
     }).optional().describe("Transcript for captions (optional)"),
     platform: z.string().optional().describe("Target platform id: tiktok, shorts, reels, custom (default tiktok)"),
     language: z.string().optional().describe("Content language for titles/tags: en or id (default en)"),
+    captionStyle: z.enum(["highlight", "classic"]).optional().describe("Caption style: highlight = word-by-word TikTok style (default), classic = bottom captions"),
   },
-  async ({ file, moments, transcript, platform, language }) => {
+  async ({ file, moments, transcript, platform, language, captionStyle }) => {
     try {
       const cfg = loadConfig();
       const outDir = join(cfg.outputDir, `mcp-${Date.now()}`);
@@ -169,6 +170,7 @@ server.tool(
           platform: platform ?? "tiktok",
           workDir: outDir,
           clipPrefix: "clip",
+          captionStyle: captionStyle ?? loadConfig().captionStyle ?? "highlight",
         }));
       }
       return text(JSON.stringify(clips, null, 2));
@@ -236,8 +238,9 @@ server.tool(
     platform: z.string().optional().describe("Target platform: tiktok, shorts, reels, custom (default tiktok)"),
     mode: z.enum(["auto", "30", "60", "mixed"]).optional().describe("Clip mode: auto (AI decides), 30, 60, or mixed 30s+60s (default auto)"),
     language: z.string().optional().describe("Content language: en or id (default en)"),
+    captionStyle: z.enum(["highlight", "classic"]).optional().describe("Caption style: highlight = word-by-word TikTok style (default), classic = bottom captions"),
   },
-  async ({ input, platform, mode, language }) => {
+  async ({ input, platform, mode, language, captionStyle }) => {
     try {
       const cfg = loadConfig();
       const result = await runPipeline({
@@ -248,6 +251,7 @@ server.tool(
         outputDir: cfg.outputDir,
         autoMaxClips: cfg.autoMaxClips,
         parallelJobs: cfg.parallelJobs,
+        captionStyle: captionStyle ?? cfg.captionStyle ?? "highlight",
       });
       return text(JSON.stringify(result, null, 2));
     } catch (e) {
