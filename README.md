@@ -26,11 +26,20 @@ in-CLI chat that fixes clips on plain-language instructions.
   Custom presets; clip lengths follow the platform cap; mixed 30s + 60s output.
 - **Clip length:** 30s, 60s, or **AUTO** (the AI decides how many clips one
   video yields). Remainder auto-split: a 1:40 video at 30s gives 4×30s + 1×20s.
-- **AI analysis:** local Whisper transcription (faster-whisper), transcript
-  segment scoring (hook, complete thought, pace, energy), best moments ranked.
-- **Output per clip:** vertical 9:16 video, word-timed burned-in captions,
-  generated title, description, SEO tags, thumbnail (best frame + title
-  overlay). Clips ranked by score.
+- **AI analysis:** local Whisper transcription (faster-whisper, `tiny` model),
+  transcript segment scoring (hook, complete thought, pace, energy), best
+  moments ranked.
+- **Output per clip:** vertical 9:16 video (720×1280), word-timed burned-in
+  captions inside one universal safe zone (middle band: 8% left / 82% right /
+  14% top / 70% bottom — clear of the right-side buttons and bottom bar on
+  every platform), generated title, description, SEO tags, and two thumbnails
+  (`clip-NN-thumb.jpg` middle frame, `clip-NN-thumb-alt.jpg` early frame).
+  A separate `.srt` subtitle file is written per clip. Clips ranked by score.
+- **Resume + project folders:** an interrupted job resumes from the failed
+  clip instead of starting over (job state is saved to `job-state.json` in
+  the run folder after every stage and clip). Finished jobs become named
+  project folders (from the clip titles) you can reopen with **View last
+  results** to change settings and re-export without re-processing.
 - **Preview before export:** review each staged clip as a LARGE terminal
   frame preview, as many times as you want, or open it in your system video
   player with one key — then confirm or reject it before anything is exported.
@@ -49,8 +58,8 @@ in-CLI chat that fixes clips on plain-language instructions.
   bigger", "use the second-best moment for clip 2", "make clip 2 60 seconds",
   "change the title of clip 1 to ..." — and Lumia Agent applies it.
 - **Saved settings:** interface (CLI now, web UI in v0.2.0), default platform,
-  clip mode, language, output folder, max clips, and parallel jobs persist
-  between runs (Settings menu).
+  clip mode, language, output folder, max clips (AUTO mode, default 5), and
+  parallel jobs persist between runs (Settings menu).
 - **MCP server (stdio):** the core. Tools for download, transcribe, analyse,
   cut, clip assets, list results, and the full `clip_video` pipeline, so any
   MCP-capable AI agent can run the whole job.
@@ -107,18 +116,44 @@ language, shows a summary, runs with a progress bar, then lets you preview
 and confirm each clip before export. Results land in `./lumiaclip-output/`
 (or your configured output folder) with a `result.json` manifest.
 
+### What lands in a project folder
+
+```
+<output>/<project-slug-from-clip-titles>/
+├── clip-01.mp4            # staged clip (also in export/ once confirmed)
+├── clip-01.ass            # burned-in caption source
+├── clip-01.srt            # separate subtitle file, same timings
+├── clip-01-thumb.jpg      # thumbnail option 1 (middle frame)
+├── clip-01-thumb-alt.jpg  # thumbnail option 2 (early frame)
+├── transcript.json        # Whisper word-timed transcript
+├── moments.json           # picked moments + scores
+├── job-state.json         # resume state (stage + per-clip status)
+├── project.json           # project metadata for reopening
+├── result.json            # manifest: titles, tags, scores, hook scores
+└── export/                # only the clips you confirmed
+    ├── clip-01.mp4
+    ├── clip-01-thumb.jpg
+    └── clip-01.srt
+```
+
 ### Lumia Agent chat
 
 After a run, pick **Chat with Lumia Agent** and talk in plain language:
 
 | Say | What happens |
 | --- | --- |
-| `make the captions bigger` / `smaller` | Caption font +8/−8 px, clips re-rendered |
+| `make the captions bigger` / `smaller` | Caption font +8/−8 px (28–64), clips re-rendered |
+| `use highlight captions` / `use classic captions` | Caption style switched, all clips re-rendered |
+| `use thumbnail 2` / `use the other thumbnail` | Switches to the other thumbnail (no re-render) |
 | `use the second-best moment for clip 2` | Clip rebuilt from the next-best moment |
-| `make clip 2 60 seconds` | Clip rebuilt at the new length |
+| `make clip 2 60 seconds` | Clip rebuilt at the new length (10–300s) |
 | `change the title of clip 1 to My Title` | Title + thumbnail regenerated |
 | `regenerate the thumbnail of clip 2` | Thumbnail rebuilt |
-| `show clips` / `export` / `quit` | List / export all / leave |
+| `preview clip 1` | Large frame preview of that clip |
+| `show clips` | List clips with score + hook score |
+| `export` | Confirm (export) all remaining clips |
+| `help` | List everything the chat understands |
+| `quit` | Leave the chat |
 
 The chat is a local offline intent parser (no LLM, no API keys). For full
 free-form conversation, connect a real AI agent through the MCP server —
@@ -171,10 +206,12 @@ captions, titles, descriptions, SEO tags, and thumbnails.
 | Problem | What LumiaClip does |
 | ------- | ------------------- |
 | Link cannot be downloaded (site blocks yt-dlp) | Clear error + asks for the video file instead |
+| yt-dlp fails with `SSL: CERTIFICATE_VERIFY_FAILED` | Your network intercepts TLS (corporate / VPN / egress proxy). On a normal network the same link works. Workaround: download the file yourself and give LumiaClip the path |
 | Whisper not installed / transcription fails | Falls back to equal time split, says so in the output |
 | No strong moments in the transcript | Falls back to equal time split |
 | File not found / not a video | Clear error + how to fix it (drag & drop the file) |
 | Clip over the platform cap | Lengths are clamped to the platform preset |
+| A video fails in a direct-mode queue (`lumia clip a.mp4 b.mp4`) | The queue stops at the first failed input and exits 1. In the interactive menu the queue continues with the next video instead |
 
 ## Roadmap
 
