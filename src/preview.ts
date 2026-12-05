@@ -70,13 +70,23 @@ export async function renderFramePreview(
   }
 }
 
-/** Open a file in the system video player (xdg-open / open / start). */
-export function openInPlayer(file: string): Promise<void> {
+/** Open a file or URL in the system default app (video player / browser). */
+export function openInPlayer(target: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
-    const child = spawn(cmd, [file], { stdio: "ignore", detached: true });
-    child.on("error", (e) => reject(new Error(`Could not open player: ${e.message}`)));
+    const child = spawn(cmd, [target], { stdio: "ignore", detached: true });
+    child.on("error", (e) => reject(new Error(`Could not open ${target}: ${e.message}`)));
     child.unref();
     resolve();
   });
+}
+
+/** Open a URL in the system browser. Falls back to printing the URL. */
+export async function openInBrowser(url: string): Promise<boolean> {
+  try {
+    await openInPlayer(url);
+    return true;
+  } catch {
+    return false;
+  }
 }

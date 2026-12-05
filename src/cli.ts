@@ -15,6 +15,7 @@ import { PLATFORMS, VERSION, loadConfig, platformById, repoRoot, saveConfig } fr
 import { t } from "./i18n.js";
 import { exportAll, finalizeRun, printProgress, runPipeline, runQueue } from "./pipeline.js";
 import { openInPlayer, renderFramePreview } from "./preview.js";
+import { resultsScreen } from "./results.js";
 import type { ClipMode, ContentLanguage, LumiaConfig, PlatformId, ProgramLanguage, RunResult } from "./types.js";
 import { bold, dim, fail, green, ok, panel, teal, warn } from "./style.js";
 import { formatSeconds } from "./util.js";
@@ -161,18 +162,18 @@ function printQueue(sources: string[], statuses: Array<"pending" | "running" | "
   console.log(`\n${panel(t(lang, "queueStatus"), lines)}`);
 }
 
-async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<RunResult[]> {
+async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<"menu" | "again"> {
   const lang = cfg.programLanguage;
   // Queue: one input per line, or several separated by commas.
   const rawSources = await ask(rl, `\n${t(lang, "promptSource")} (comma-separated for a queue): `);
   const sources = rawSources.split(",").map((s) => s.trim()).filter(Boolean);
-  if (sources.length === 0) return [];
+  if (sources.length === 0) return "menu";
 
   const platformIds = Object.keys(PLATFORMS) as PlatformId[];
   const p = await pickNumber(rl, t(lang, "promptPlatform"), platformIds.map((id) => PLATFORMS[id].name));
   if (p === -1) {
     console.log(fail(t(lang, "invalidChoice")));
-    return [];
+    return "menu";
   }
   const platform = platformIds[p - 1];
   const preset = platformById(platform);
@@ -181,7 +182,7 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<RunResult[]> {
   const m = await pickNumber(rl, t(lang, "promptMode"), modeOptions);
   if (m === -1) {
     console.log(fail(t(lang, "invalidChoice")));
-    return [];
+    return "menu";
   }
   const mode: ClipMode = m === 1 ? "auto" : m === 2 ? "30" : m === 3 ? "60" : "mixed";
 
@@ -189,7 +190,7 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<RunResult[]> {
   const l = await pickNumber(rl, t(lang, "promptContentLang"), langOptions);
   if (l === -1) {
     console.log(fail(t(lang, "invalidChoice")));
-    return [];
+    return "menu";
   }
   const contentLanguage: ContentLanguage = l === 1 ? "en" : "id";
   const length = mode === "30" ? 30 : mode === "60" ? 60 : undefined;
@@ -204,7 +205,7 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<RunResult[]> {
     `  Output:   ${cfg.outputDir}`,
   ])}`);
   const go = await ask(rl, "Run? [Y/n]: ");
-  if (go.toLowerCase() === "n") return [];
+  if (go.toLowerCase() === "n") return "menu";
 
   const results: RunResult[] = [];
   const statuses: Array<"pending" | "running" | "done" | "failed"> = sources.map(() => "pending");
@@ -229,6 +230,9 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<RunResult[]> {
       const final = await previewAndExport(rl, run, cfg);
       printResults(final, cfg);
       results.push(final);
+      // Results screen: table, browser preview, Download / Create again / Menu.
+      const action = await resultsScreen(rl, final, cfg);
+      if (action === "again") return "again";
     } catch (e) {
       statuses[i] = "failed";
       printQueue(sources, statuses, lang);
@@ -238,7 +242,8 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<RunResult[]> {
       // Continue with the next queued video instead of aborting the batch.
     }
   }
-  return results;
+  void results;
+  return "menu";
 }
 
 async function changeLanguage(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
@@ -377,13 +382,22 @@ export async function interactive(): Promise<void> {
     const raw = await ask(rl, `\n${t(lang, "promptChoice")} [1-8]: `);
     const choice = parseInt(raw, 10);
     switch (choice) {
-      case 1:
-        await clipFlow(rl, cfg);
+      case 1: {
+        let action: "menu" | "again" = await clipFlow(rl, cfg);
+        while (action === "again") action = await clipFlow(rl, cfg);
         break;
+      }
       case 2: {
         const last = latestResult(cfg);
         if (!last) console.log(`\n${t(lang, "noResults")}`);
-        else printResults(last, cfg);
+        else {
+          printResults(last, cfg);
+          const action = await resultsScreen(rl, last, cfg);
+          if (action === "again") {
+            let next: "menu" | "again" = await clipFlow(rl, cfg);
+            while (next === "again") next = await clipFlow(rl, cfg);
+          }
+        }
         break;
       }
       case 3:
