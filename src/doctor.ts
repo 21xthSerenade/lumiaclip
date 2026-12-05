@@ -29,7 +29,7 @@ async function checkNode(): Promise<CheckRow> {
     name: "Node.js",
     status: "broken",
     detail: `${process.version} (need 20 or newer)`,
-    fix: "Install Node.js 20 or newer: https://nodejs.org (Termux: pkg install nodejs)",
+    fix: "Install Node.js 20 or newer: https://nodejs.org (Android (Linux): pkg install nodejs)",
   };
 }
 
@@ -63,7 +63,7 @@ async function checkYtDlp(): Promise<CheckRow> {
     name: "yt-dlp",
     status: "missing",
     detail: "not found (links cannot be downloaded)",
-    fix: "Run: python3 -m pip install yt-dlp  (or: scripts/setup-termux.sh on Termux)",
+    fix: "Run: python3 -m pip install yt-dlp  (or: scripts/setup-android-linux.sh on Android (Linux))",
   };
 }
 
@@ -77,7 +77,7 @@ async function checkPython(): Promise<CheckRow> {
       name: "Python 3",
       status: "missing",
       detail: "not found",
-      fix: "Termux: pkg install python   |   Linux/macOS: install Python 3 from python.org or your package manager",
+      fix: "Android (Linux): pkg install python   |   Linux/macOS: install Python 3 from python.org or your package manager",
     };
   }
   try {
@@ -104,10 +104,10 @@ async function checkFasterWhisper(): Promise<CheckRow> {
     name: "faster-whisper",
     status: "missing",
     detail: is314
-      ? `not installed — Python 3.14 has no PyAV wheel, so pip cannot build it (this is expected on Termux; use whisper.cpp instead)`
+      ? `not installed — Python 3.14 has no PyAV wheel, so pip cannot build it (this is expected on Android (Linux); use whisper.cpp instead)`
       : "not installed",
     fix: is314
-      ? "Use the whisper.cpp backend instead: scripts/setup-termux.sh (Termux) or scripts/setup.sh"
+      ? "Use the whisper.cpp backend instead: scripts/setup-android-linux.sh (Android) or scripts/setup.sh"
       : "Run: .venv/bin/pip install faster-whisper  (or: scripts/setup.sh)",
   };
 }
@@ -119,7 +119,7 @@ async function checkWhisperCpp(): Promise<CheckRow> {
       name: "whisper.cpp (whisper-cli)",
       status: "missing",
       detail: "binary not found",
-      fix: "Run: scripts/setup-termux.sh (Termux) or scripts/setup.sh — it builds whisper.cpp from source and downloads the model",
+      fix: "Run: scripts/setup-android-linux.sh (Android) or scripts/setup.sh — it builds whisper.cpp from source and downloads the model",
     };
   }
   return { name: "whisper.cpp (whisper-cli)", status: "ok", detail: bin, fix: "" };
@@ -142,7 +142,7 @@ async function checkModel(): Promise<CheckRow> {
     name: "Whisper model (tiny)",
     status: "missing",
     detail: "not downloaded yet",
-    fix: "It downloads automatically on first use, or run: scripts/setup-termux.sh (Termux) or scripts/setup.sh",
+    fix: "It downloads automatically on first use, or run: scripts/setup-android-linux.sh (Android) or scripts/setup.sh",
   };
 }
 
@@ -153,7 +153,7 @@ async function checkBackend(): Promise<CheckRow> {
       name: "Transcription backend",
       status: "broken",
       detail: "no backend available — clips will be cut by equal time split, no captions",
-      fix: "Run: lumia doctor  (see the rows above) or scripts/setup-termux.sh on Termux",
+      fix: "Run: lumia doctor  (see the rows above) or scripts/setup-android-linux.sh on Android (Linux)",
     };
   }
   return { name: "Transcription backend", status: "ok", detail: `will use ${backend}`, fix: "" };
@@ -165,7 +165,7 @@ export async function runDoctor(): Promise<number> {
   const rows: CheckRow[] = [];
   const checks = [
     checkNode,
-    () => checkCmd("ffmpeg", "ffmpeg", ["-version"], "Termux: pkg install ffmpeg   |   Linux: apt install ffmpeg   |   macOS: brew install ffmpeg"),
+    () => checkCmd("ffmpeg", "ffmpeg", ["-version"], "Android (Linux): pkg install ffmpeg   |   Linux: apt install ffmpeg   |   macOS: brew install ffmpeg"),
     () => checkCmd("ffprobe", "ffprobe", ["-version"], "Comes with ffmpeg — install ffmpeg (see above)"),
     checkYtDlp,
     checkPython,
