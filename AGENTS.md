@@ -146,7 +146,7 @@ Config file: `~/.config/lumiaclip/config.json`. Created on first run.
 | `contentLanguage` | `"en"` | Language of clip content (titles, tags, captions) |
 | `defaultPlatform` | `"tiktok"` | Platform preset used when none is chosen |
 | `defaultMode` | `"auto"` | Clip mode: `auto`, `30`, `60`, or `mixed` |
-| `outputDir` | `<cwd>/lumiaclip-output` | Where project folders are created |
+| `outputDir` | platform clips folder (see below) | Where project folders are created |
 | `autoMaxClips` | `5` | Max clips in auto mode (1–10, set in Settings) |
 | `parallelJobs` | `1` | How many clips render at once (see warning below) |
 | `captionStyle` | `"highlight"` | `highlight` (word-by-word) or `classic` (bottom) |
@@ -154,6 +154,26 @@ Config file: `~/.config/lumiaclip/config.json`. Created on first run.
 **Parallel warning:** when the user raises `parallelJobs`, the CLI must show
 a warning that it needs higher specs (CPU/RAM) and fast internet for link
 downloads. Default stays `1` (safe on any machine).
+
+**Clips folder (platform default for `outputDir`, `config.ts:
+defaultClipsDir()`, created by `scripts/setup.sh` at install; the user can
+change it in Settings):**
+
+| System | Clips folder |
+|---|---|
+| Android (shared storage, visible in the file manager and gallery) | `~/storage/shared/LumiaClip` |
+| Windows | `~/Videos/LumiaClip` |
+| macOS | `~/Movies/LumiaClip` |
+| Linux | `~/Videos/LumiaClip` |
+
+Android is detected from the `TERMUX_VERSION` env var, a `$PREFIX` under
+`com.termux`, or an existing `~/storage/shared` folder. If shared storage
+is not set up on Android, setup asks for the storage permission
+(`termux-setup-storage`) and falls back to `~/LumiaClip` until it is
+granted. The Download action (results screen) also defaults to this
+folder. An install from v0.1.2 or earlier that still points at
+`<repo>/lumiaclip-output` gets its setting moved to the new folder by the
+setup script; a user-chosen folder is never touched.
 
 ## 7. Platform presets (exact values — do not guess)
 
@@ -349,7 +369,11 @@ non-interactive: it exports everything, no preview step. Exit code `0`/`1`.
 
 1. Table of clips, one row per clip: **title, description, duration,
    timestamp, file size, hook score + label**. Rejected clips are marked
-   "(not exported)".
+   "(not exported)". On a narrow terminal (under 100 columns) the table
+   switches to one stacked block per clip so nothing wraps into a mess.
+   Every screen clears the terminal when it opens and shows a breadcrumb
+   (`LumiaClip › Results`, `LumiaClip › Menu`, ...) so the user always
+   knows where they are and can get back (`m` or Enter = Back to menu).
 2. User picks a clip and presses Enter → preview opens in the **browser**
    (served by the tiny local `preview-server.ts`). Preview is LARGE, never
    a tiny thumbnail. CLI preview itself is large still frames + clip info,
@@ -398,7 +422,7 @@ instruct. Supported intents (English and Indonesian):
 ## 12. MCP server (exact tool list)
 
 Server name `lumiaclip`, version = `VERSION` in `config.ts` (currently
-`0.1.2`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
+`0.1.3`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
 Seven tools, in `src/mcp.ts`:
 
 | Tool | Purpose |

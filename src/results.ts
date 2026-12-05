@@ -3,12 +3,12 @@
 // Download (checkbox list, default unchecked) / Create again / Back to menu.
 
 import { copyFileSync, mkdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { defaultClipsDir } from "./config.js";
 import { t } from "./i18n.js";
 import { openInBrowser } from "./preview.js";
 import { startPreviewServer } from "./preview-server.js";
-import { dim, fail, ok, panel } from "./style.js";
+import { dim, fail, ok, panel, breadcrumb, clearScreen, termWidth } from "./style.js";
 import type { LumiaConfig, ProgramLanguage, RunResult } from "./types.js";
 import { formatSeconds } from "./util.js";
 
@@ -32,8 +32,24 @@ function fileSize(path: string): number {
   }
 }
 
-/** Render the results table: title, description, duration, timestamp, size, hook score. */
+/** Render the results table: title, description, duration, timestamp, size, hook score.
+ *  Wide terminals get the full table; narrow ones (a phone is ~50-60 cols)
+ *  get one stacked block per clip instead, so nothing wraps into a mess. */
 export function resultsTable(result: RunResult): string {
+  if (termWidth() < 100) {
+    const blocks: string[] = [];
+    for (const c of result.clips) {
+      const stamp = `${formatSeconds(c.start)}–${formatSeconds(c.end)}`;
+      const hook = `${c.hookScore ?? "?"} ${c.hookLabel ?? ""}`.trim();
+      const exported = c.exported ? "" : " (not exported)";
+      blocks.push(
+        `#${c.index}  ${truncate(c.title, Math.max(10, termWidth() - 6))}${exported}\n` +
+          `     ${formatSeconds(c.duration)}  ${stamp}  ${formatSize(fileSize(c.file))}  hook ${hook}\n` +
+          `     ${truncate(c.description, Math.max(10, termWidth() - 6))}`,
+      );
+    }
+    return blocks.join("\n");
+  }
   const rows: string[] = [];
   const header = `#   ${"Title".padEnd(30)} ${"Duration".padEnd(9)} ${"Timestamp".padEnd(13)} ${"Size".padEnd(9)} ${"Hook".padEnd(10)} Description`;
   rows.push(header);
@@ -72,7 +88,9 @@ async function previewClipInBrowser(rl: RL, result: RunResult, clipIndex: number
   }
   const url = `${server.url}/clip/${clipIndex}`;
   const opened = await openInBrowser(url);
-  console.log(`\n${panel("Browser preview", [
+  clearScreen();
+  console.log(`${breadcrumb("Results › Preview")}\n`);
+  console.log(`${panel("Browser preview", [
     `Clip #${clipIndex}: ${clip.title}`,
     `Preview URL: ${url}`,
     opened ? "Opened in your browser." : "Your browser did not open automatically — paste the URL above into a browser.",
@@ -93,7 +111,9 @@ async function downloadFlow(rl: RL, result: RunResult): Promise<void> {
   }
   const checked = new Set<number>();
   for (;;) {
-    console.log(`\n${panel("Download", [
+    clearScreen();
+    console.log(`${breadcrumb("Results › Download")}\n`);
+    console.log(`${panel("Download", [
       "Pick clips to download. Default: none checked.",
       ...downloadable.map((c) => `  [${checked.has(c.index) ? "x" : " "}] ${c.index}. ${c.title} (${formatSeconds(c.duration)}, ${formatSize(fileSize(c.file))})`),
       "",
@@ -125,8 +145,8 @@ async function downloadFlow(rl: RL, result: RunResult): Promise<void> {
     console.log(dim("Nothing checked — nothing downloaded."));
     return;
   }
-  const dest = (await ask(rl, `Download folder [${join(homedir(), "Downloads", "lumiaclip")}]: `)) ||
-    join(homedir(), "Downloads", "lumiaclip");
+  const dest = (await ask(rl, `Download folder [${defaultClipsDir()}]: `)) ||
+    defaultClipsDir();
   mkdirSync(dest, { recursive: true });
   const copied: string[] = [];
   for (const clip of downloadable) {
@@ -142,7 +162,9 @@ async function downloadFlow(rl: RL, result: RunResult): Promise<void> {
 export async function resultsScreen(rl: RL, result: RunResult, cfg: LumiaConfig): Promise<ResultsAction> {
   const lang = cfg.programLanguage;
   for (;;) {
-    console.log(`\n${panel("Results", [
+    clearScreen();
+    console.log(`${breadcrumb("Results")}\n`);
+    console.log(`${panel("Results", [
       `Source: ${result.source} (${formatSeconds(result.duration)}) — ${result.clips.length} clips`,
       "",
       resultsTable(result),

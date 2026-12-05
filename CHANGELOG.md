@@ -3,6 +3,36 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.3] - 2026-12-05
+
+### Added
+- **Platform clips folder** (`src/config.ts: defaultClipsDir()`,
+  `scripts/setup.sh`): finished clips now land in a folder that fits the
+  system — Android shared storage `~/storage/shared/LumiaClip` (visible in
+  the file manager and gallery), Windows `~/Videos/LumiaClip`, macOS
+  `~/Movies/LumiaClip`, Linux `~/Videos/LumiaClip`. The setup script
+  detects the OS first, creates the folder, asks for the storage
+  permission on Android when shared storage is not set up yet (falls back
+  to `~/LumiaClip` until it is granted), and moves an old v0.1.2 install's
+  output setting (`<repo>/lumiaclip-output`) to the new folder; a
+  user-chosen folder is never touched. The Download action in the results
+  screen also defaults to this folder.
+
+### Fixed
+- **CLI screens no longer pile up** (`src/style.ts: clearScreen()`,
+  `breadcrumb()`): every screen (menu, results, download, preview, chat,
+  settings, help, connect, doctor) clears the terminal when it opens and
+  shows a breadcrumb (`LumiaClip › Results`, `LumiaClip › Menu`, ...) so
+  the user always sees one screen and always knows where they are. This
+  was reported from acceptance testing on a phone: the old output never
+  scrolled away, so going back to the menu (`m`) looked like nothing
+  happened.
+- **Results table on narrow terminals** (`src/results.ts`): under 100
+  columns the wide 118-column table is replaced by one stacked block per
+  clip (title, duration, timestamp, size, hook score, description), and
+  panels are capped at the terminal width, so nothing wraps into a mess
+  on a phone screen.
+
 ## [0.1.2] - 2026-12-05
 
 ### Added

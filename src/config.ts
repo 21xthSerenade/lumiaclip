@@ -6,7 +6,25 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LumiaConfig, PlatformId, PlatformPreset } from "./types.js";
 
-export const VERSION = "0.1.2";
+export const VERSION = "0.1.3";
+
+/** Where finished clips live, by platform. The setup script creates this
+ *  folder during install; the user can change it in Settings.
+ *
+ *  - Android (shared storage, visible in the file manager and gallery):
+ *    ~/storage/shared/LumiaClip — detected from the TERMUX_VERSION env var
+ *    or a $PREFIX under com.termux.
+ *  - Windows: ~/Videos/LumiaClip
+ *  - macOS: ~/Movies/LumiaClip
+ *  - Linux and anything else: ~/Videos/LumiaClip */
+export function defaultClipsDir(): string {
+  const prefix = process.env.PREFIX ?? "";
+  const isAndroid = process.env.TERMUX_VERSION !== undefined || prefix.includes("com.termux");
+  if (isAndroid) return join(homedir(), "storage", "shared", "LumiaClip");
+  if (process.platform === "win32") return join(homedir(), "Videos", "LumiaClip");
+  if (process.platform === "darwin") return join(homedir(), "Movies", "LumiaClip");
+  return join(homedir(), "Videos", "LumiaClip");
+}
 
 export const PLATFORMS: Record<PlatformId, PlatformPreset> = {
   tiktok: {
@@ -67,7 +85,7 @@ export function defaultConfig(): LumiaConfig {
     contentLanguage: "en",
     defaultPlatform: "tiktok",
     defaultMode: "auto",
-    outputDir: join(process.cwd(), "lumiaclip-output"),
+    outputDir: defaultClipsDir(),
     autoMaxClips: 5,
     interface: "cli",
     parallelJobs: 1,

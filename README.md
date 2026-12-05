@@ -161,8 +161,16 @@ Interactive menu:
 The clip flow asks for the source (file path or link — several separated by
 commas for a queue), the target platform, the clip mode, and the content
 language, shows a summary, runs with a progress bar, then lets you preview
-and confirm each clip before export. Results land in `./lumiaclip-output/`
-(or your configured output folder) with a `result.json` manifest.
+and confirm each clip before export. Results land in your clips folder
+with a `result.json` manifest. The clips folder depends on the system and
+is created by the setup script (change it in Settings, menu 5):
+
+| System | Clips folder |
+|---|---|
+| Android (shared storage) | `~/storage/shared/LumiaClip` |
+| Windows | `~/Videos/LumiaClip` |
+| macOS | `~/Movies/LumiaClip` |
+| Linux | `~/Videos/LumiaClip` |
 
 ### What lands in a project folder
 

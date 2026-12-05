@@ -18,7 +18,7 @@ import { exportAll, finalizeRun, findResumableRun, listProjects, printProgress, 
 import { openInPlayer, renderFramePreview } from "./preview.js";
 import { resultsScreen } from "./results.js";
 import type { CaptionStyle, ClipMode, ContentLanguage, LumiaConfig, PlatformId, ProgramLanguage, RunResult } from "./types.js";
-import { bold, dim, fail, green, ok, panel, teal, warn } from "./style.js";
+import { bold, breadcrumb, clearScreen, dim, fail, green, ok, panel, teal, warn } from "./style.js";
 import { formatSeconds } from "./util.js";
 
 const BANNER = `
@@ -288,7 +288,9 @@ async function changeLanguage(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
 async function settingsMenu(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
   const lang = cfg.programLanguage;
   for (;;) {
-    console.log(`\n${panel(t(lang, "settingsTitle"), [
+    clearScreen();
+    console.log(`${breadcrumb("Settings")}\n`);
+    console.log(`${panel(t(lang, "settingsTitle"), [
       `  1. Default platform:      ${cfg.defaultPlatform}`,
       `  2. Default clip mode:     ${cfg.defaultMode}`,
       `  3. Content language:      ${cfg.contentLanguage}`,
@@ -359,7 +361,9 @@ async function chatSession(rl: RL, cfg: LumiaConfig): Promise<void> {
     console.log(`\n${t(lang, "noChatJob")}`);
     return;
   }
-  console.log(`\n${panel("Lumia Agent", [
+  clearScreen();
+  console.log(`${breadcrumb("Chat with Lumia Agent")}\n`);
+  console.log(`${panel("Lumia Agent", [
     t(lang, "chatWelcome"),
     `Job: ${result.source} — ${result.clips.length} clips, ${result.platform} / ${result.mode}`,
   ])}`);
@@ -397,11 +401,13 @@ async function chatSession(rl: RL, cfg: LumiaConfig): Promise<void> {
 export async function interactive(): Promise<void> {
   let cfg = loadConfig();
   const rl = createInterface({ input, output });
-  console.log(BANNER);
-  console.log(`  ${dim(t(cfg.programLanguage, "bannerTagline"))}\n`);
 
   for (;;) {
     const lang = cfg.programLanguage;
+    clearScreen();
+    console.log(BANNER);
+    console.log(`  ${dim(t(cfg.programLanguage, "bannerTagline"))}\n`);
+    console.log(`${breadcrumb("Menu")}\n`);
     console.log(`--- ${bold(t(lang, "menuTitle"))} ---`);
     const items = [
       t(lang, "menuClip"),
@@ -446,12 +452,18 @@ export async function interactive(): Promise<void> {
         cfg = await settingsMenu(rl, cfg);
         break;
       case 6:
-        console.log(`\n${t(lang, "helpText")}\n`);
+        clearScreen();
+        console.log(`${breadcrumb("Help")}\n`);
+        console.log(`${t(lang, "helpText")}\n`);
         break;
       case 7:
+        clearScreen();
+        console.log(`${breadcrumb("Connect AI Agent")}\n`);
         printConnectInfo(lang);
         break;
       case 8:
+        clearScreen();
+        console.log(`${breadcrumb("Check setup (doctor)")}\n`);
         await runDoctor();
         break;
       case 9:

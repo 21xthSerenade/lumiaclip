@@ -8,6 +8,12 @@
 #   or: curl -fsSL <raw-url>/scripts/setup.sh | bash   (clones the repo)
 #
 # What it does, in order:
+#   0. Detects the OS first and creates the clips folder where finished
+#      clips live: Android shared storage (~/storage/shared/LumiaClip),
+#      Windows ~/Videos/LumiaClip, macOS ~/Movies/LumiaClip, Linux
+#      ~/Videos/LumiaClip. If an existing install still points its output
+#      folder at the old default (lumiaclip-output under the repo), the
+#      setting is moved to the new folder.
 #   1. Clones LumiaClip to ~/lumiaclip (skipped if already inside the repo).
 #   2. Installs system packages (node, ffmpeg, python, git, cmake, a C
 #      compiler) with the package manager found on the machine
@@ -18,7 +24,9 @@
 #   5. Transcription backend: tries faster-whisper first; if it cannot
 #      install (e.g. Python 3.14 has no PyAV wheel), falls back to the
 #      whisper.cpp route (build from source + tiny model download).
-#   6. Runs `lumia doctor` to verify everything.
+#   6. Moves an old output folder setting (v0.1.2 default) to the new
+#      clips folder; user-chosen folders are untouched.
+#   7. Runs `lumia doctor` to verify everything.
 #
 # Output is plain language. If a step fails, the script says what failed
 # and what to run — it never dumps a bare traceback and stops.
@@ -30,7 +38,47 @@ REPO_DIR="${HOME}/lumiaclip"
 say() { printf '\n== %s ==\n' "$1"; }
 fail() { printf '\n!! %s\n' "$1"; printf 'Fix: %s\n' "$2"; exit 1; }
 
-# --- 0. Where is the repo? -------------------------------------------------
+# --- 0. Detect the OS, create the clips folder ------------------------------
+# Where finished clips live. Android uses shared storage so the clips show
+# up in the file manager and gallery; desktop uses the Videos/Movies folder.
+detect_clips_dir() {
+  local os_name
+  os_name="$(uname -s 2>/dev/null || echo unknown)"
+  if [ -n "${TERMUX_VERSION:-}" ] || [ -d "$HOME/storage/shared" ] || case "${PREFIX:-}" in *com.termux*) true;; *) false;; esac; then
+    echo "android"
+  elif case "$os_name" in MINGW*|MSYS*|CYGWIN*) true;; *) false;; esac; then
+    echo "windows"
+  elif [ "$os_name" = "Darwin" ]; then
+    echo "macos"
+  else
+    echo "linux"
+  fi
+}
+
+PLATFORM="$(detect_clips_dir)"
+case "$PLATFORM" in
+  android)
+    if [ ! -d "$HOME/storage/shared" ]; then
+      say "Setting up shared storage (your phone will ask for permission)"
+      termux-setup-storage 2>/dev/null || true
+      sleep 2
+    fi
+    if [ -d "$HOME/storage/shared" ]; then
+      CLIPS_DIR="$HOME/storage/shared/LumiaClip"
+    else
+      CLIPS_DIR="$HOME/LumiaClip"
+      echo "Shared storage is not available, so clips will go to $CLIPS_DIR instead."
+      echo "To use shared storage, run: termux-setup-storage"
+    fi
+    ;;
+  windows) CLIPS_DIR="$HOME/Videos/LumiaClip" ;;
+  macos)   CLIPS_DIR="$HOME/Movies/LumiaClip" ;;
+  *)       CLIPS_DIR="$HOME/Videos/LumiaClip" ;;
+esac
+mkdir -p "$CLIPS_DIR" || fail "Could not create the clips folder $CLIPS_DIR." "Check the folder permissions and run this script again."
+say "Clips folder ($PLATFORM): $CLIPS_DIR"
+
+# --- 1. Where is the repo? -------------------------------------------------
 if [ -f "package.json" ] && grep -q '"name": "lumiaclip"' package.json 2>/dev/null; then
   REPO_DIR="$(pwd)"
   say "Using the repo in this folder: $REPO_DIR"
@@ -43,7 +91,7 @@ else
   say "Using the repo at $REPO_DIR"
 fi
 
-# --- 1. System dependencies (install if a package manager exists) -----------
+# --- 2. System dependencies (install if a package manager exists) -----------
 say "Installing system packages (node, ffmpeg, python, git, cmake, compiler)"
 if command -v pkg >/dev/null 2>&1; then
   pkg install -y nodejs ffmpeg python git cmake clang \
@@ -72,12 +120,12 @@ else
   say "System dependencies OK."
 fi
 
-# --- 2. Node dependencies + build ------------------------------------------
+# --- 3. Node dependencies + build ------------------------------------------
 say "Installing Node dependencies and building LumiaClip"
 npm install || fail "npm install failed." "Check your internet connection and run: npm install"
 npm run build || fail "Build failed." "Run: npm run build  and read the error above."
 
-# --- 3. Python venv + yt-dlp ----------------------------------------------
+# --- 4. Python venv + yt-dlp ----------------------------------------------
 say "Setting up the Python helper (yt-dlp for links)"
 if [ ! -x ".venv/bin/python" ]; then
   python3 -m venv .venv || fail "Could not create the Python venv." "Run: python3 -m venv .venv"
@@ -85,7 +133,7 @@ fi
 .venv/bin/pip install -U yt-dlp \
   || fail "Could not install yt-dlp." "Run: .venv/bin/pip install yt-dlp"
 
-# --- 4. Transcription backend ----------------------------------------------
+# --- 5. Transcription backend ----------------------------------------------
 CACHE_DIR="${HOME}/.cache/lumiaclip"
 PY_VER="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
 say "Picking a transcription backend (Python $PY_VER)"
@@ -130,7 +178,29 @@ if [ "$BACKEND" = "none" ]; then
   say "whisper.cpp is ready."
 fi
 
-# --- 5. Verify --------------------------------------------------------------
+# --- 6. Move an old output folder setting to the new clips folder --------
+# Fresh installs already get the new default from the app. An install from
+# v0.1.2 or earlier may still point at <repo>/lumiaclip-output; move that
+# setting to the platform clips folder (user-chosen folders are untouched).
+CONFIG_FILE="${HOME}/.config/lumiaclip/config.json"
+if [ -f "$CONFIG_FILE" ]; then
+  node -e "
+const fs = require('fs');
+const f = process.argv[1];
+const dir = process.argv[2];
+const oldDir = process.argv[3];
+try {
+  const cfg = JSON.parse(fs.readFileSync(f, 'utf8'));
+  if (cfg.outputDir && (cfg.outputDir === oldDir || cfg.outputDir.endsWith('/lumiaclip-output'))) {
+    cfg.outputDir = dir;
+    fs.writeFileSync(f, JSON.stringify(cfg, null, 2), 'utf8');
+    console.log('Moved the output folder setting to ' + dir);
+  }
+} catch (e) { /* corrupt config: leave it alone, the app falls back to defaults */ }
+" "$CONFIG_FILE" "$CLIPS_DIR" "$REPO_DIR/lumiaclip-output" 2>/dev/null || true
+fi
+
+# --- 7. Verify --------------------------------------------------------------
 say "Verifying with lumia doctor"
 node dist/index.js doctor
 DOCTOR_CODE=$?

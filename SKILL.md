@@ -169,8 +169,10 @@ left 8% to right 82% of the 720×1280 frame (clear of the right-side action
 buttons), top 14% to bottom 70% (clear of the top UI and the bottom bar).
 Never place text at the right edge or bottom edge.
 
-**Project folders:** every video job gets its own folder under the output
-directory (default `<cwd>/lumiaclip-output`), named from a summary of that
+**Project folders:** every video job gets its own folder under the clips
+folder (Android shared storage `~/storage/shared/LumiaClip`, Windows
+`~/Videos/LumiaClip`, macOS `~/Movies/LumiaClip`, Linux
+`~/Videos/LumiaClip`; change it in Settings), named from a summary of that
 project's clip titles. Reopen it any time to change settings and re-export
 without re-processing.
 
