@@ -7,7 +7,25 @@ import { lumiaError } from "./types.js";
 
 export interface RunOptions {
   timeoutMs?: number;
+  /** Called with each stdout AND stderr chunk. Progress lives on stdout
+   * for yt-dlp and whisper-cli, so both streams are forwarded — callers
+   * filter for the lines they care about. */
   onProgress?: (line: string) => void;
+}
+
+/** Children currently running, so a Ctrl+C handler can kill them. */
+const runningChildren = new Set<ReturnType<typeof spawn>>();
+
+/** SIGTERM every running child (download / transcribe / render). Used by
+ * the Ctrl+C handler; the broken stdio pipes finish off any straggler. */
+export function killRunningChildren(): void {
+  for (const child of runningChildren) {
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      // Already gone.
+    }
+  }
 }
 
 /** Run a command, resolve with stdout, reject with a LumiaError on failure. */
@@ -18,6 +36,10 @@ export function runCmd(
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+    runningChildren.add(child);
+    const done = (): void => {
+      runningChildren.delete(child);
+    };
     let out = "";
     let err = "";
     const timer = opts.timeoutMs
@@ -28,16 +50,19 @@ export function runCmd(
       : undefined;
     child.stdout.on("data", (d: Buffer) => {
       out += d.toString();
+      if (opts.onProgress) opts.onProgress(d.toString());
     });
     child.stderr.on("data", (d: Buffer) => {
       err += d.toString();
       if (opts.onProgress) opts.onProgress(d.toString());
     });
     child.on("error", (e) => {
+      done();
       if (timer) clearTimeout(timer);
       reject(lumiaError("spawn", `Could not run ${cmd}: ${e.message}`));
     });
     child.on("close", (code) => {
+      done();
       if (timer) clearTimeout(timer);
       if (code === 0) resolve(out);
       else

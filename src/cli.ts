@@ -19,7 +19,7 @@ import { openInPlayer, renderFramePreview } from "./preview.js";
 import { resultsScreen } from "./results.js";
 import type { CaptionStyle, ClipMode, ContentLanguage, LumiaConfig, PlatformId, ProgramLanguage, RunResult } from "./types.js";
 import { bold, breadcrumb, clearScreen, dim, fail, green, ok, panel, teal, warn } from "./style.js";
-import { formatSeconds } from "./util.js";
+import { formatSeconds, killRunningChildren } from "./util.js";
 
 const BANNER = `
   ${teal(" _                    _       _____ _ _")}
@@ -106,6 +106,35 @@ async function pickProject(rl: RL, cfg: LumiaConfig): Promise<RunResult | null> 
 
 type RL = ReturnType<typeof createInterface>;
 
+/**
+ * Ctrl+C cancels the run: kill any running child (yt-dlp / whisper /
+ * ffmpeg) and exit. Installed on the process AND on every readline
+ * interface, because an open readline swallows the keypress (raw mode)
+ * and the process handler alone never fires. Idempotent: the first
+ * press wins, a second press while exiting does nothing extra.
+ */
+let cancelling = false;
+function cancelRun(): void {
+  if (cancelling) return;
+  cancelling = true;
+  killRunningChildren();
+  console.log("\nCancelled.");
+  process.exit(130);
+}
+
+/** Create the CLI readline interface with the Ctrl+C handler attached. */
+function newReadline(): RL {
+  const rl = createInterface({ input, output });
+  rl.on("SIGINT", cancelRun);
+  return rl;
+}
+
+/** Install the process-level Ctrl+C handler (for runs and direct mode,
+ * where no readline is open). Safe to call more than once. */
+export function setupCancelHandler(): void {
+  process.on("SIGINT", cancelRun);
+}
+
 async function ask(rl: RL, q: string): Promise<string> {
   return (await rl.question(q)).trim();
 }
@@ -189,18 +218,21 @@ function printQueue(sources: string[], statuses: Array<"pending" | "running" | "
   console.log(`${panel(t(lang, "queueStatus"), lines)}`);
 }
 
-async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<"menu" | "again"> {
+async function clipFlow(
+  rl: RL,
+  cfg: LumiaConfig,
+): Promise<{ action: "menu" | "again"; rl: RL }> {
   const lang = cfg.programLanguage;
   // Queue: one input per line, or several separated by commas.
   const rawSources = await ask(rl, `\n${t(lang, "promptSource")} (comma-separated for a queue): `);
   const sources = rawSources.split(",").map((s) => s.trim()).filter(Boolean);
-  if (sources.length === 0) return "menu";
+  if (sources.length === 0) return { action: "menu", rl };
 
   const platformIds = Object.keys(PLATFORMS) as PlatformId[];
   const p = await pickNumber(rl, t(lang, "promptPlatform"), platformIds.map((id) => PLATFORMS[id].name));
   if (p === -1) {
     console.log(fail(t(lang, "invalidChoice")));
-    return "menu";
+    return { action: "menu", rl };
   }
   const platform = platformIds[p - 1];
   const preset = platformById(platform);
@@ -209,7 +241,7 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<"menu" | "again"> {
   const m = await pickNumber(rl, t(lang, "promptMode"), modeOptions);
   if (m === -1) {
     console.log(fail(t(lang, "invalidChoice")));
-    return "menu";
+    return { action: "menu", rl };
   }
   const mode: ClipMode = m === 1 ? "auto" : m === 2 ? "30" : m === 3 ? "60" : "mixed";
 
@@ -217,7 +249,7 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<"menu" | "again"> {
   const l = await pickNumber(rl, t(lang, "promptContentLang"), langOptions);
   if (l === -1) {
     console.log(fail(t(lang, "invalidChoice")));
-    return "menu";
+    return { action: "menu", rl };
   }
   const contentLanguage: ContentLanguage = l === 1 ? "en" : "id";
   const length = mode === "30" ? 30 : mode === "60" ? 60 : undefined;
@@ -233,7 +265,7 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<"menu" | "again"> {
     `  Output:   ${cfg.outputDir}`,
   ])}`);
   const go = await ask(rl, "Run? [Y/n]: ");
-  if (go.toLowerCase() === "n") return "menu";
+  if (go.toLowerCase() === "n") return { action: "menu", rl };
 
   const results: RunResult[] = [];
   const statuses: Array<"pending" | "running" | "done" | "failed"> = sources.map(() => "pending");
@@ -241,6 +273,7 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<"menu" | "again"> {
   for (let i = 0; i < sources.length; i++) {
     statuses[i] = "running";
     printQueue(sources, statuses, lang);
+    let rlClosed = false;
     try {
       // Resume: an interrupted job for this same input picks up where it
       // stopped instead of starting over.
@@ -252,6 +285,13 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<"menu" | "again"> {
         const answer = await ask(rl, `\nInterrupted job found for ${sources[i]} (${doneCount}/${total} clips done). Resume it? [Y/n]: `);
         if (answer.toLowerCase() !== "n") resumeDir = resumable.dir;
       }
+      // Suspend readline for the run: an open readline keeps the terminal
+      // in raw mode, swallows Ctrl+C, and redraws its "> " prompt over the
+      // progress line. Closing it hands the terminal back, so the bar stays
+      // visible and Ctrl+C reaches the process handler.
+      rl.close();
+      rlClosed = true;
+      if (input.isTTY) input.setRawMode(false);
       const run = await runPipeline({
         input: sources[i],
         platform,
@@ -265,6 +305,8 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<"menu" | "again"> {
         resumeDir,
         onProgress: (stage, done, total) => printProgress(stage, done, total),
       });
+      rl = newReadline();
+      rlClosed = false;
       statuses[i] = "done";
       printQueue(sources, statuses, lang);
       const final = await previewAndExport(rl, run, cfg);
@@ -272,8 +314,12 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<"menu" | "again"> {
       results.push(final);
       // Results screen: table, browser preview, Download / Create again / Menu.
       const action = await resultsScreen(rl, final, cfg);
-      if (action === "again") return "again";
+      if (action === "again") return { action: "again", rl };
     } catch (e) {
+      if (rlClosed) {
+        rl = newReadline();
+        rlClosed = false;
+      }
       statuses[i] = "failed";
       printQueue(sources, statuses, lang);
       const err = e as Error & { fallback?: string };
@@ -283,7 +329,7 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<"menu" | "again"> {
     }
   }
   void results;
-  return "menu";
+  return { action: "menu", rl };
 }
 
 async function changeLanguage(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
@@ -413,7 +459,8 @@ async function chatSession(rl: RL, cfg: LumiaConfig): Promise<void> {
 
 export async function interactive(): Promise<void> {
   let cfg = loadConfig();
-  const rl = createInterface({ input, output });
+  setupCancelHandler();
+  let rl = newReadline();
 
   for (;;) {
     const lang = cfg.programLanguage;
@@ -438,8 +485,12 @@ export async function interactive(): Promise<void> {
     const choice = parseInt(raw, 10);
     switch (choice) {
       case 1: {
-        let action: "menu" | "again" = await clipFlow(rl, cfg);
-        while (action === "again") action = await clipFlow(rl, cfg);
+        let res = await clipFlow(rl, cfg);
+        rl = res.rl;
+        while (res.action === "again") {
+          res = await clipFlow(rl, cfg);
+          rl = res.rl;
+        }
         break;
       }
       case 2: {
@@ -449,8 +500,12 @@ export async function interactive(): Promise<void> {
           printResults(last, cfg);
           const action = await resultsScreen(rl, last, cfg);
           if (action === "again") {
-            let next: "menu" | "again" = await clipFlow(rl, cfg);
-            while (next === "again") next = await clipFlow(rl, cfg);
+            let res = await clipFlow(rl, cfg);
+            rl = res.rl;
+            while (res.action === "again") {
+              res = await clipFlow(rl, cfg);
+              rl = res.rl;
+            }
           }
         }
         break;

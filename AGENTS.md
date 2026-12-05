@@ -206,13 +206,25 @@ CURRENT stage's own percentage — download % comes from yt-dlp (see
 stage 1), clip % from clips built / clips total. Never report a
 whole-job fraction as a stage percentage.
 
+**Ctrl+C cancels.** `cli.ts: cancelRun()` (process SIGINT handler +
+every readline interface) kills running children (tracked in
+`runCmd`) and exits 130. `clipFlow` closes readline before a run and
+opens a fresh one afterwards: an open readline keeps the terminal in
+raw mode, swallows Ctrl+C, and redraws its `"> "` prompt over the
+`\r` progress line. Transcribe progress comes from whisper-cli's
+segment timestamps (`createWhisperProgressReporter()` in
+`transcribe.ts`); faster-whisper reports 0 then 100 only.
+
 1. **download** — `download.ts: resolveInput()`. Input is a local file path
    (desktop drag & drop into the terminal; the CLI cannot upload files) or a
    social-media link (YouTube, Twitch, Kick, other streaming sites) downloaded
    with yt-dlp. yt-dlp's own `[download] NN%` lines are parsed
    (`createDownloadProgressReporter()`) and reported as the download
    stage's 0-100 progress, so the bar moves during the download instead of
-   sitting at 0%. Output: a local video file path.
+   sitting at 0%. **yt-dlp writes progress to stdout, not stderr**
+   (verified with stdout/stderr captured separately) — `runCmd` forwards
+   BOTH streams to `onProgress` for exactly this reason; do not "fix" it
+   back to stderr-only. Output: a local video file path.
 2. **transcribe** — `transcribe.ts`. Backend auto-select, in order:
    faster-whisper (`python/transcribe.py`) → whisper.cpp binary
    (`whisper-cli`, older builds `main`, word timestamps via `-ojf` full
@@ -434,7 +446,7 @@ instruct. Supported intents (English and Indonesian):
 ## 12. MCP server (exact tool list)
 
 Server name `lumiaclip`, version = `VERSION` in `config.ts` (currently
-`0.1.5`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
+`0.1.6`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
 Seven tools, in `src/mcp.ts`:
 
 | Tool | Purpose |

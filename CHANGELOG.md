@@ -3,6 +3,37 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.6] - 2026-12-05
+
+### Fixed
+- **Progress bars no longer disappear** — three causes, all fixed:
+  - **Download bar only showed at 100%** (`src/util.ts`): yt-dlp writes
+    its `[download] NN%` lines to **stdout**, but `runCmd` only forwarded
+    **stderr** to the progress callback, so the bar sat at 0% until the
+    download finished (the 100% call after `resolveInput` returns was the
+    only update that ever arrived). `runCmd` now forwards both stdout
+    and stderr chunks to `onProgress`. Verified against a real yt-dlp
+    download with stdout and stderr captured separately (progress was
+    2 lines on stdout, 0 on stderr).
+  - **Bars wiped by readline** (`src/cli.ts`): an open readline keeps
+    the terminal in raw mode, swallows Ctrl+C, and redraws its `"> "`
+    prompt over the `\r` progress line. The CLI now closes readline
+    before a run starts (and restores cooked mode) and opens a fresh
+    one for the preview/results prompts afterwards.
+  - **Transcribe bar frozen at 0%** (`src/transcribe.ts`,
+    `src/pipeline.ts`): transcription had no intermediate progress, so
+    a long audio looked stuck for minutes. whisper-cli now reports
+    progress from its segment timestamps
+    (`createWhisperProgressReporter`: latest segment end time / media
+    duration), threaded through `transcribe()` into the transcribe
+    stage's 0-100 bar. (faster-whisper still reports 0 then 100 only.)
+- **Ctrl+C now cancels a run** (`src/cli.ts`, `src/util.ts`): previously
+  the keypress was swallowed by readline and the job kept running with
+  no way out. A SIGINT handler (process + every readline interface)
+  kills any running child (yt-dlp / whisper / ffmpeg, tracked in
+  `runCmd`) and exits with code 130. The interrupted run stays
+  resumable via the normal resume prompt.
+
 ## [0.1.5] - 2026-12-05
 
 ### Added

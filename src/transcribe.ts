@@ -172,12 +172,47 @@ function whisperCppToTranscript(raw: WhisperCppJson, fallbackLang: string): Tran
   };
 }
 
+/**
+ * Turn whisper-cli's segment lines into a 0-100 progress callback.
+ * With --no-prints whisper-cli prints one line per decoded segment to
+ * stdout, e.g. `[00:00:07.360 --> 00:00:14.460]   "text..."`, in order as
+ * the audio is processed. The end timestamp of the latest segment divided
+ * by the media duration is the transcription progress. Chunks can split a
+ * line in half, so buffer until a full line arrives; keep the highest
+ * value seen so the bar never moves backwards.
+ */
+export function createWhisperProgressReporter(
+  mediaDuration: number,
+  onPct: (pct: number) => void,
+): (chunk: string) => void {
+  let bestPct = 0;
+  let chunkBuf = "";
+  return (chunk: string): void => {
+    chunkBuf += chunk;
+    const lines = chunkBuf.split("\n");
+    chunkBuf = lines.pop() ?? "";
+    for (const line of lines) {
+      const m = /-->\s*(\d\d):(\d\d):(\d\d(?:\.\d+)?)\]/.exec(line);
+      if (m && mediaDuration > 0) {
+        const endSec = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+        const pct = Math.min(100, (endSec / mediaDuration) * 100);
+        if (pct > bestPct) {
+          bestPct = pct;
+          onPct(bestPct);
+        }
+      }
+    }
+  };
+}
+
 /** Transcribe with the whisper.cpp binary. Throws on failure. */
 async function transcribeWithWhisperCpp(
   mediaFile: string,
   workDir: string,
   lang: string,
   model: string,
+  mediaDuration?: number,
+  onProgress?: (pct: number) => void,
 ): Promise<Transcript> {
   const bin = await whisperCppBin();
   if (!bin) throw lumiaError("transcriber", "whisper.cpp binary (whisper-cli) was not found.");
@@ -194,10 +229,14 @@ async function transcribeWithWhisperCpp(
 
   const prefix = join(workDir, "whisper-cpp-out");
   const cliLang = lang === "auto" ? "auto" : lang;
+  const reportPct =
+    mediaDuration && mediaDuration > 0 && onProgress
+      ? createWhisperProgressReporter(mediaDuration, onProgress)
+      : undefined;
   await runCmd(
     bin,
     ["-m", modelFile, "-l", cliLang, "-ojf", "-of", prefix, "-f", wavPath, "--no-prints"],
-    { timeoutMs: 30 * 60 * 1000 },
+    { timeoutMs: 30 * 60 * 1000, onProgress: reportPct },
   );
   const raw = JSON.parse(readFileSync(`${prefix}.json`, "utf-8")) as WhisperCppJson;
   return whisperCppToTranscript(raw, lang === "auto" ? "en" : lang);
@@ -253,7 +292,16 @@ function emptyTranscript(lang: string): Transcript {
 export async function transcribe(
   mediaFile: string,
   workDir: string,
-  opts: { language?: string; model?: string } = {},
+  opts: {
+    language?: string;
+    model?: string;
+    /** Total media seconds; needed to turn whisper-cli's segment
+     * timestamps into a 0-100 progress value. */
+    mediaDuration?: number;
+    /** Called with transcription progress (0-100). Only the whisper.cpp
+     * backend reports it; faster-whisper stays silent until it finishes. */
+    onProgress?: (pct: number) => void;
+  } = {},
 ): Promise<{ transcript: Transcript; fallbackReason?: string; backend: TranscriberBackend }> {
   const lang = opts.language ?? "auto";
   const model = opts.model ?? "tiny";
@@ -278,7 +326,14 @@ export async function transcribe(
       const transcript =
         b === "faster-whisper"
           ? await transcribeWithFasterWhisper(mediaFile, workDir, lang, model)
-          : await transcribeWithWhisperCpp(mediaFile, workDir, lang, model);
+          : await transcribeWithWhisperCpp(
+              mediaFile,
+              workDir,
+              lang,
+              model,
+              opts.mediaDuration,
+              opts.onProgress,
+            );
       return { transcript, backend: b };
     } catch (e) {
       // Keep only the last line: subprocess failures carry a raw traceback,

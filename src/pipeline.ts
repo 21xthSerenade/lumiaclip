@@ -302,6 +302,8 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
     const { transcript, fallbackReason } = await transcribe(resolved.file, runDir, {
       language: opts.contentLanguage,
       model: "tiny",
+      mediaDuration: duration,
+      onProgress: (pct) => progress("transcribe", pct, 100),
     });
     transcript.duration = duration;
     if (fallbackReason) warnings.push(fallbackReason);
@@ -514,6 +516,8 @@ async function resumePipeline(
     const { transcript: t, fallbackReason } = await transcribe(resolved.file, runDir, {
       language: state.contentLanguage,
       model: "tiny",
+      mediaDuration: duration,
+      onProgress: (pct) => progress("transcribe", pct, 100),
     });
     transcript = t;
     transcript.duration = duration;

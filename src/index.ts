@@ -2,10 +2,11 @@
 // LumiaClip CLI entry point.
 
 import { VERSION } from "./config.js";
-import { interactive, parseDirectArgs, runDirect } from "./cli.js";
+import { interactive, parseDirectArgs, runDirect, setupCancelHandler } from "./cli.js";
 import { runDoctor } from "./doctor.js";
 
 async function main(): Promise<number> {
+  setupCancelHandler();
   const argv = process.argv.slice(2);
   if (argv.length > 0 && argv[0] === "doctor") {
     return runDoctor();
