@@ -114,6 +114,15 @@ light mode**, not dark only.
 5. **Localhost first.** The v0.2.0 UI runs on localhost (no account, no cloud
    upload); the video files never leave the user's machine.
 
+## Settings to add in v0.2.0
+
+- **Whisper model picker** (Arief, 2026-12-05): the transcription model is
+  `tiny` today (small, fast, good enough for clips). In v0.2.0 the Settings
+  screen gets a model choice (`tiny` / `base` / `small` / `medium`) so the
+  user can trade speed for accuracy. Both backends (faster-whisper and
+  whisper.cpp) must honour the chosen model; the model file downloads on
+  first use of that size.
+
 ## Out of scope for this direction
 
 - No mobile app (that would need Android Studio and store distribution).
