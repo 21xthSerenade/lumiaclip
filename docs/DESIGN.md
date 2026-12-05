@@ -1,0 +1,87 @@
+# LumiaClip Design Direction — v0.2.0 Web UI
+
+> Status: **direction only — do not build yet.** The v0.1.0 release is CLI + MCP
+> server. This document records the visual direction for the v0.2.0 localhost
+> web UI so the build follows it when the time comes.
+
+## Reference
+
+- **"Collaborating Inside the Console"** by Jeremy Blaze
+- Dribbble shot 26274598 — https://dribbble.com/shots/26274598-Collaborating-Inside-the-Console
+- The shot shows a console GUI with an AI chat feature built into it.
+- It is a **visual direction reference only**. Do not copy any assets, images,
+  text, or code from the shot. Everything in the LumiaClip web UI is drawn
+  and written originally.
+
+## Layout — dark minimal console, three columns + terminal strip
+
+```
++---------------------------------------------------------------+
+|  AI CHAT (left)  |  CLIP LIST (middle)  |  PREVIEW (right)    |
+|                  |  narrow column       |  main editor area   |
+|  step-by-step    |                      |                     |
+|  guided          |                      |                     |
+|  conversation    |                      |                     |
+|                  |                      |                     |
+|  [input box]     |                      |                     |
++---------------------------------------------------------------+
+|  TERMINAL / LOG STRIP (bottom)                                |
++---------------------------------------------------------------+
+```
+
+- **Left — AI chat panel.** The AI assistant lives inside the console, not in
+  a popup. The user asks in plain language ("make the captions bigger",
+  "use the second-best moment instead"), the AI guides step by step, and its
+  work shows up in the adjacent panels as it happens. Input box pinned at
+  the bottom of the panel.
+- **Middle — narrow file/clip list.** The clips of the current job, ranked by
+  score, with title, duration, and status (staged / confirmed / exported).
+  Clicking a clip loads it into the preview panel.
+- **Right — main preview / editor area.** The selected clip: video preview,
+  caption preview, and editable fields (title, description, SEO tags,
+  thumbnail). This is the largest panel; it is where the user judges the work.
+- **Bottom — terminal / log strip.** A thin strip showing the live log of what
+  LumiaClip is doing (download, transcribe, analyse, cut, export), the same
+  progress the CLI prints. It keeps the "console" feeling and makes failures
+  visible instead of hidden.
+
+## Colour palette
+
+- **Background:** very dark blue-black, `#06070B`-ish. Panels slightly lighter
+  than the page background so the columns read as separate surfaces.
+- **Text:** white for primary text, grey for secondary text (timestamps,
+  metadata, hints).
+- **Accent:** teal `#64BACE` for primary buttons and active highlights
+  (selected clip, active chat state, progress). Use it sparingly — one accent
+  only, no rainbow of colours.
+- **Status colours:** keep them muted and few (success / warning / error),
+  never loud.
+
+## How it maps to LumiaClip
+
+| Console concept      | LumiaClip web UI (v0.2.0)                          |
+| -------------------- | -------------------------------------------------- |
+| AI chat (left)       | Agent chat: corrections, instructions, job control |
+| File list (middle)   | Clip list of the current job, ranked by score      |
+| Preview/editor (right) | Clip preview + title/description/tags/thumbnail editor |
+| Terminal strip (bottom) | Live pipeline log (download / transcribe / cut / export) |
+
+## Principles
+
+1. **The chat is the console, not an add-on.** The AI conversation and the
+   work panels are one screen; nothing opens in a modal or a separate page.
+2. **Show the work, don't just say it.** Every agent action is visible in the
+   list, preview, or log the moment it happens.
+3. **Dark, minimal, calm.** No bright backgrounds, no heavy gradients, no
+   decoration that competes with the video preview.
+4. **Keyboard friendly.** The web UI keeps the CLI spirit: everything reachable
+   without hunting through menus.
+5. **Localhost first.** The v0.2.0 UI runs on localhost (no account, no cloud
+   upload); the video files never leave the user's machine.
+
+## Out of scope for this direction
+
+- No mobile app (that would need Android Studio and store distribution).
+- No cloud hosting of the UI in v0.2.0.
+- No copying of the reference shot's artwork, copy, or layout pixel-for-pixel;
+  the shot sets the mood and structure, the implementation is original.

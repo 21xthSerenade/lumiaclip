@@ -3,6 +3,15 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- `docs/DESIGN.md`: design direction for the v0.2.0 localhost web UI, following
+  Arief's reference "Collaborating Inside the Console" (Jeremy Blaze):
+  dark minimal console, AI chat panel left, clip list middle, preview/editor
+  right, terminal strip bottom; very dark blue-black background, white/grey
+  text, teal accent #64BACE. Direction only, the web UI is not built yet.
+
 ## [0.1.0] - 2026-12-05
 
 ### Added
