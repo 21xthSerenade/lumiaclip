@@ -26,7 +26,7 @@ import { buildClip } from "./clip.js";
 import { loadConfig, platformById, VERSION } from "./config.js";
 import { resolveInput } from "./download.js";
 import { listProjects, runPipeline } from "./pipeline.js";
-import { transcribe } from "./transcribe.js";
+import { obtainTranscript } from "./subtitles.js";
 import type { ClipAsset, Moment, RunResult, Transcript } from "./types.js";
 import { probeDuration } from "./util.js";
 import { makeDescription, makeTags, makeTitle } from "./metadata.js";
@@ -61,7 +61,7 @@ server.tool(
 
 server.tool(
   "transcribe_video",
-  "Transcribe a video file with local Whisper (faster-whisper or whisper.cpp, free, no API keys). Returns word-timed transcript segments plus the backend used. If no transcriber is available, returns an empty transcript with fromWhisper=false and a fallback note.",
+  "Get a word-timed transcript for a video file, subtitle-first: embedded subtitles or a sidecar subtitle file next to the video win first, then local Whisper (faster-whisper or whisper.cpp, free, no API keys). Returns word-timed transcript segments plus which source produced them. If no transcriber is available, returns an empty transcript with fromWhisper=false and a fallback note.",
   {
     file: z.string().describe("Local video file path"),
     language: z.string().optional().describe("Content language: en, id, or auto (default auto)"),
@@ -70,12 +70,17 @@ server.tool(
     try {
       const workDir = join(loadConfig().outputDir, "mcp-tmp");
       mkdirSync(workDir, { recursive: true });
-      const { transcript, fallbackReason, backend } = await transcribe(file, workDir, {
+      const duration = await probeDuration(file);
+      const { transcript, fallbackReason, backend, note } = await obtainTranscript({
+        file,
+        sourceType: "file",
+        source: file,
         language: language ?? "auto",
-        model: "tiny",
+        workDir,
+        duration,
       });
-      transcript.duration = await probeDuration(file);
-      return text(JSON.stringify({ ...transcript, backend, fallbackReason: fallbackReason ?? null }, null, 2));
+      transcript.duration = duration;
+      return text(JSON.stringify({ ...transcript, backend: backend ?? transcript.source, fallbackReason: fallbackReason ?? null, note: note ?? null }, null, 2));
     } catch (e) {
       return errText(e);
     }
@@ -105,6 +110,7 @@ server.tool(
         language: transcript.language,
         duration: transcript.duration,
         fromWhisper: true,
+        source: "whisper",
         segments: transcript.segments.map((s) => ({ ...s, words: s.words ?? [] })),
       };
       const len = targetLength ?? 30;
@@ -152,8 +158,8 @@ server.tool(
       const outDir = join(cfg.outputDir, `mcp-${Date.now()}`);
       mkdirSync(outDir, { recursive: true });
       const t: Transcript = transcript
-        ? { language: transcript.language, duration: transcript.duration, fromWhisper: true, segments: transcript.segments.map((s) => ({ ...s, words: s.words ?? [] })) }
-        : { language: language ?? "en", duration: 0, fromWhisper: false, segments: [] };
+        ? { language: transcript.language, duration: transcript.duration, fromWhisper: true, source: "whisper", segments: transcript.segments.map((s) => ({ ...s, words: s.words ?? [] })) }
+        : { language: language ?? "en", duration: 0, fromWhisper: false, source: "none", segments: [] };
       const clips: ClipAsset[] = [];
       for (let i = 0; i < moments.length; i++) {
         const m: Moment = {

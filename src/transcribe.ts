@@ -169,6 +169,7 @@ function whisperCppToTranscript(raw: WhisperCppJson, fallbackLang: string): Tran
     segments,
     fromWhisper: true,
     duration: 0,
+    source: "whisper",
   };
 }
 
@@ -276,11 +277,12 @@ async function transcribeWithFasterWhisper(
     segments: raw.segments ?? [],
     fromWhisper: true,
     duration: 0,
+    source: "whisper",
   };
 }
 
 function emptyTranscript(lang: string): Transcript {
-  return { language: lang, segments: [], fromWhisper: false, duration: 0 };
+  return { language: lang, segments: [], fromWhisper: false, duration: 0, source: "none" };
 }
 
 /**

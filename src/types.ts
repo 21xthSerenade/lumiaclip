@@ -62,6 +62,12 @@ export interface Transcript {
   /** True when this transcript came from Whisper; false when it is a fallback. */
   fromWhisper: boolean;
   duration: number;
+  /** Where the words came from: "subtitles" (YouTube / embedded / sidecar),
+   * "lyrics" (lrclib, aligned to Whisper timing), "whisper" (local Whisper),
+   * "none" (no transcript at all). */
+  source: "subtitles" | "lyrics" | "whisper" | "none";
+  /** Human-readable detail, e.g. "youtube-auto-en" or "lrclib: Alan Walker - On My Way". */
+  sourceDetail?: string;
 }
 
 export interface Moment {

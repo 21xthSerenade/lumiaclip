@@ -23,6 +23,9 @@ export interface ResolvedInput {
   file: string;
   sourceType: "file" | "url";
   source: string;
+  /** Video title from yt-dlp (URL inputs only, best effort). Used to look
+   * up real song lyrics; undefined when yt-dlp could not provide it. */
+  videoTitle?: string;
 }
 
 function ytDlpCandidates(): string[] {
@@ -148,15 +151,35 @@ export async function resolveInput(
   }
 
   // Find the downloaded file.
+  let file = "";
   for (const ext of ["mp4", "mkv", "webm", "mov"]) {
     const p = join(workDir, `source.${ext}`);
-    if (existsSync(p)) return { file: p, sourceType: "url", source: trimmed };
+    if (existsSync(p)) {
+      file = p;
+      break;
+    }
   }
-  throw lumiaError(
-    "download_failed",
-    `Download finished but no video file was produced for: ${trimmed}`,
-    "Download the video yourself and give LumiaClip the file path instead.",
-  );
+  if (!file) {
+    throw lumiaError(
+      "download_failed",
+      `Download finished but no video file was produced for: ${trimmed}`,
+      "Download the video yourself and give LumiaClip the file path instead.",
+    );
+  }
+
+  // Best-effort video title (for the lyrics lookup). A failure here is
+  // not fatal: the lyrics step is simply skipped without a title.
+  let videoTitle: string | undefined;
+  try {
+    const out = await runCmd(ytdlp, ["--get-title", "--no-playlist", "--no-warnings", trimmed], {
+      timeoutMs: 60000,
+    });
+    const t = out.split("\n").map((l) => l.trim()).filter(Boolean)[0];
+    if (t) videoTitle = t;
+  } catch {
+    // Title unknown; lyrics lookup is skipped.
+  }
+  return { file, sourceType: "url", source: trimmed, videoTitle };
 }
 
 export function sourceLabel(input: string): string {

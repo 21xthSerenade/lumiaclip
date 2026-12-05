@@ -81,6 +81,8 @@ lumiaclip/
 │   ├── types.ts         # Shared types (LumiaConfig, PlatformPreset, RunResult, ...)
 │   ├── i18n.ts          # Program + content strings, EN default, ID available
 │   ├── download.ts      # Resolve input: local path OR social link via yt-dlp
+│   ├── subtitles.ts     # Subtitle-first captions: existing subtitles,
+│   │                    # lrclib lyrics aligned to Whisper timing, then Whisper
 │   ├── transcribe.ts    # Whisper wrapper (calls python/transcribe.py)
 │   ├── analyze.ts       # Moment scoring + picking, uniform split
 │   ├── clip.ts          # ffmpeg cut/reframe/captions/thumbnails
@@ -226,16 +228,31 @@ segment timestamps (`createWhisperProgressReporter()` in
    (verified with stdout/stderr captured separately) — `runCmd` forwards
    BOTH streams to `onProgress` for exactly this reason; do not "fix" it
    back to stderr-only. Output: a local video file path.
-2. **transcribe** — `transcribe.ts`. Backend auto-select, in order:
+2. **transcribe** — `subtitles.ts: obtainTranscript()`. Subtitle-first,
+   in order: (a) subtitles that already exist with the video — YouTube
+   captions via yt-dlp (`fetchYouTubeSubs()`: `--write-subs` then
+   `--write-auto-subs`, `--sub-format srt`, `--skip-download`; manual
+   first, then auto-generated), embedded subtitle streams in a local
+   file (`extractEmbeddedSubs()`, ffprobe + ffmpeg), or a sidecar
+   `.srt`/`.vtt`/`.ass`/`.lrc` next to the video (`findSidecarSubs()`);
+   (b) music videos only: real song lyrics from lrclib (free API, no
+   key — `fetchLyricsLrclib()`), aligned to the video by matching
+   Whisper's timing anchors (`alignLyricsToTranscript()`); (c) local
+   Whisper. Backend auto-select, in order:
    faster-whisper (`python/transcribe.py`) → whisper.cpp binary
    (`whisper-cli`, older builds `main`, word timestamps via `-ojf` full
    JSON, converted to the same Transcript shape) → no transcriber.
    The whisper.cpp tiny model (`ggml-tiny.bin`) downloads on first use
    from the official HuggingFace ggml repo into the standard cache dir.
    Override with `LUMIA_TRANSCRIBER=faster-whisper|whisper-cpp|none`.
-   Output: word-timed transcript segments. If no backend works, return
-   an empty transcript with `fromWhisper=false` and a fallback note — never
-   fake a transcript.
+   Output: word-timed transcript segments with `Transcript.source`
+   (`"subtitles"` | `"lyrics"` | `"whisper"` | `"none"`) and
+   `sourceDetail` (e.g. `"youtube-auto-en"`, `"lrclib: Alan Walker -
+   On My Way"`). If no backend works, return an empty transcript with
+   `fromWhisper=false` and a fallback note — never fake a transcript.
+   A subtitle/lyrics fetch that yields nothing falls through silently
+   to the next source; only the final Whisper failure produces a
+   `fallbackReason`.
 3. **analyse** — `analyze.ts: pickMoments()`. Score transcript segments for
    clip-worthiness: hook (first 3 s), complete thought, pace, energy. Pick
    the best **non-overlapping** moments of the target length. Also compute a
@@ -306,6 +323,11 @@ collapse a whole song into a single clip.
 - Caption timing shift: `captionOffsetMs` in config (Settings option 9,
   -500 to 500 ms, default 0) shifts every caption time; it corrects a
   constant late/early bias only, not per-word Whisper jitter.
+- Subtitle-derived transcripts carry LINE timings only, so their word
+  timings are synthesized by even distribution across each cue
+  (`wordsForCue()` in `src/subtitles.ts`): word-by-word karaoke steps
+  evenly through the line instead of following real word timings.
+  Whisper transcripts keep real per-word timings.
 - Every clip also exports a **.srt** subtitle file (same name as the clip)
   so the user can edit captions in CapCut or similar.
 - Caption size: default **44 px**, adjustable in chat in steps of 8 px
@@ -483,13 +505,13 @@ instruct. Supported intents (English and Indonesian):
 ## 12. MCP server (exact tool list)
 
 Server name `lumiaclip`, version = `VERSION` in `config.ts` (currently
-`0.1.9`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
+`0.1.11`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
 Seven tools, in `src/mcp.ts`:
 
 | Tool | Purpose |
 |---|---|
 | `download_video` | Resolve a file path or social link (yt-dlp) → local file path. Params: `input` |
-| `transcribe_video` | Local Whisper (faster-whisper or whisper.cpp, auto-selected) → word-timed transcript; empty + `fromWhisper=false` fallback when unavailable. Params: `file`, `language?` (`en`/`id`/`auto`, default `auto`) |
+| `transcribe_video` | Subtitle-first transcript: existing subtitles, then lrclib lyrics for music, then local Whisper (faster-whisper or whisper.cpp, auto-selected) → word-timed transcript; empty + `fromWhisper=false` fallback when unavailable. Params: `file`, `language?` (`en`/`id`/`auto`, default `auto`) |
 | `analyse_moments` | Score transcript segments, pick best non-overlapping moments. Params: `transcript`, `targetLength` (default 30), `maxClips` (default 5) |
 | `cut_clips` | Cut vertical 9:16 clips for given moments, captions burned in. Params: `file`, `moments`, `transcript?`, `platform?` (default `tiktok`), `language?` (default `en`), `captionStyle?` (preset id) |
 | `clip_assets` | Title, description, SEO tags, thumbnail for one clip. Params: `file`, `atSeconds`, `text`, `language?` (default `en`), `platform?` (default `tiktok`), `outputPath` |

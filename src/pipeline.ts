@@ -17,7 +17,7 @@ import { isMusicVideo, pickMoments, uniformSplit } from "./analyze.js";
 import { buildClip, makeThumbnail } from "./clip.js";
 import { loadConfig, platformById } from "./config.js";
 import { resolveInput } from "./download.js";
-import { transcribe } from "./transcribe.js";
+import { obtainTranscript } from "./subtitles.js";
 import type {
   CaptionStyle,
   ClipAsset,
@@ -72,8 +72,17 @@ export function loadTranscript(runDir: string): Transcript | null {
   const p = join(runDir, "transcript.json");
   if (!existsSync(p)) return null;
   try {
-    const raw = JSON.parse(readFileSync(p, "utf-8")) as { language: string; segments: Transcript["segments"] };
-    return { language: raw.language, segments: raw.segments ?? [], fromWhisper: true, duration: 0 };
+    const raw = JSON.parse(readFileSync(p, "utf-8")) as Partial<Transcript>;
+    return {
+      language: raw.language ?? "en",
+      segments: raw.segments ?? [],
+      // Files written before v0.1.11 have no source field; they were
+      // always Whisper transcripts.
+      fromWhisper: raw.fromWhisper ?? true,
+      duration: raw.duration ?? 0,
+      source: raw.source ?? "whisper",
+      sourceDetail: raw.sourceDetail,
+    };
   } catch {
     return null;
   }
@@ -97,6 +106,11 @@ export interface JobState {
   captionStyle: CaptionStyle;
   duration: number;
   transcriptFromWhisper: boolean;
+  /** True when the Whisper transcript says this video is music (spoken
+   * words under 10% of the duration). Persisted so a resumed run keeps
+   * the even-split decision even when the transcript on disk is the
+   * aligned lyrics (whose coverage would otherwise look like speech). */
+  isMusic?: boolean;
   moments: Moment[];
   clipStatus: Array<{ index: number; status: "pending" | "done" | "failed"; file: string }>;
   stage: "download" | "transcribe" | "analyse" | "clip" | "complete" | "failed";
@@ -300,24 +314,50 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
     state.duration = duration;
     saveJobState(state, runDir);
 
-    // 3. Transcribe (with fallback).
+    // 3. Transcribe, subtitle-first: existing subtitles, then (music
+    // videos) real lyrics from lrclib aligned to Whisper timing, then
+    // Whisper. The obtained transcript is persisted so resume and
+    // rebuildClip can reuse it (this also fixes the old gap where the
+    // whisper.cpp path never wrote transcript.json).
     progress("transcribe", 0, 100);
-    const { transcript, fallbackReason } = await transcribe(resolved.file, runDir, {
+    const { transcript, fallbackReason, note, isMusic } = await obtainTranscript({
+      file: resolved.file,
+      sourceType: resolved.sourceType,
+      source: resolved.source,
+      videoTitle: resolved.videoTitle,
       language: opts.contentLanguage,
-      model: "tiny",
-      mediaDuration: duration,
+      workDir: runDir,
+      duration,
       onProgress: (pct) => progress("transcribe", pct, 100),
     });
     transcript.duration = duration;
+    writeFileSync(
+      join(runDir, "transcript.json"),
+      JSON.stringify(
+        {
+          language: transcript.language,
+          segments: transcript.segments,
+          fromWhisper: transcript.fromWhisper,
+          duration,
+          source: transcript.source,
+          sourceDetail: transcript.sourceDetail,
+        },
+        null,
+        2,
+      ),
+      "utf-8",
+    );
+    if (note) warnings.push(note);
     if (fallbackReason) warnings.push(fallbackReason);
     state.transcriptFromWhisper = transcript.fromWhisper;
+    state.isMusic = isMusic;
     state.stage = "analyse";
     saveJobState(state, runDir);
     progress("transcribe", 100, 100);
 
     // 4. Pick moments.
     progress("analyse", 0, 100);
-    const moments = pickMomentsFor(opts, platform, transcript, duration, warnings);
+    const moments = pickMomentsFor(opts, platform, transcript, duration, warnings, isMusic);
     state.moments = moments;
     writeFileSync(join(runDir, "moments.json"), JSON.stringify(moments, null, 2), "utf-8");
     state.clipStatus = moments.map((_, i) => ({
@@ -337,13 +377,17 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
   }
 }
 
-/** Shared moment picking (fresh runs; resume reuses the saved moments). */
+/** Shared moment picking (fresh runs; resume reuses the saved moments).
+ * `musicOverride` carries the music determination from the Whisper
+ * transcript (see obtainTranscript): a lyrics transcript's coverage
+ * would otherwise look like speech and break the even-split decision. */
 function pickMomentsFor(
   opts: PipelineOptions,
   platform: ReturnType<typeof platformById>,
   transcript: Transcript,
   duration: number,
   warnings: string[],
+  musicOverride?: boolean,
 ): Moment[] {
   const targetLength = opts.mode === "mixed"
     ? platform.defaultLength
@@ -355,8 +399,10 @@ function pickMomentsFor(
     : [];
   // Music-video exception (auto mode only): when spoken words cover under
   // 10% of the video, one lyric blip must not collapse the whole video
-  // into a single clip. Split evenly into music clips instead.
-  const music = opts.mode === "auto" && isMusicVideo(transcript, duration);
+  // into a single clip. Split evenly into music clips instead. The
+  // determination comes from the Whisper transcript when available
+  // (musicOverride); a lyrics transcript alone would look like speech.
+  const music = opts.mode === "auto" && (musicOverride ?? isMusicVideo(transcript, duration));
   if (music) {
     warnings.push(
       "Music video detected (spoken words cover under 10% of the video); splitting evenly into music clips instead of speech moments.",
@@ -528,20 +574,43 @@ async function resumePipeline(
   const resolved = { file: state.localFile, source: state.source, sourceType: state.sourceType };
   const duration = state.duration;
   let transcript = loadTranscript(runDir);
+  let isMusic = state.isMusic;
   if (!transcript) {
-    // Transcript lost: re-transcribe (the expensive part is still skipped
-    // for clips that are already rendered).
+    // Transcript lost: re-obtain it (subtitle-first; the expensive part
+    // is still skipped for clips that are already rendered).
     progress("transcribe", 0, 100);
-    const { transcript: t, fallbackReason } = await transcribe(resolved.file, runDir, {
+    const { transcript: t, fallbackReason, note, isMusic: m } = await obtainTranscript({
+      file: resolved.file,
+      sourceType: resolved.sourceType,
+      source: resolved.source,
       language: state.contentLanguage,
-      model: "tiny",
-      mediaDuration: duration,
+      workDir: runDir,
+      duration,
       onProgress: (pct) => progress("transcribe", pct, 100),
     });
     transcript = t;
     transcript.duration = duration;
+    writeFileSync(
+      join(runDir, "transcript.json"),
+      JSON.stringify(
+        {
+          language: transcript.language,
+          segments: transcript.segments,
+          fromWhisper: transcript.fromWhisper,
+          duration,
+          source: transcript.source,
+          sourceDetail: transcript.sourceDetail,
+        },
+        null,
+        2,
+      ),
+      "utf-8",
+    );
+    if (note) warnings.push(note);
     if (fallbackReason) warnings.push(fallbackReason);
     state.transcriptFromWhisper = transcript.fromWhisper;
+    state.isMusic = m;
+    isMusic = m;
     saveJobState(state, runDir);
     progress("transcribe", 100, 100);
   }
@@ -554,6 +623,7 @@ async function resumePipeline(
       transcript,
       duration,
       warnings,
+      isMusic,
     );
     state.moments = moments;
     state.clipStatus = moments.map((_, i) => ({
@@ -650,6 +720,7 @@ export async function rebuildClip(
     segments: [],
     fromWhisper: false,
     duration: result.duration,
+    source: "none",
   };
   transcript.duration = result.duration;
 

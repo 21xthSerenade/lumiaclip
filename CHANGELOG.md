@@ -3,6 +3,74 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.11] - 2026-12-05
+
+### Added
+- **Subtitle-first captions** (`src/subtitles.ts`, `obtainTranscript()`):
+  captions/transcript now come from subtitles that already exist with
+  the video before Whisper ever runs, in this order: (1) YouTube
+  captions via yt-dlp (manual/creator-uploaded first, then
+  auto-generated, `--write-subs` / `--write-auto-subs`, srt);
+  embedded subtitle streams in a local file (ffmpeg extract); a
+  sidecar `.srt`/`.vtt`/`.ass`/`.lrc` next to the video. (2) Music
+  videos only: real song lyrics from lrclib (free API, no key),
+  aligned to the video by fuzzy-matching Whisper's timing anchors
+  (`alignLyricsToTranscript()`). (3) Whisper, as before. No new CLI
+  flags — automatic.
+- **Transcript source tracking** (`src/types.ts`, `Transcript.source` /
+  `sourceDetail`): `"subtitles"` / `"lyrics"` / `"whisper"` / `"none"`,
+  e.g. `youtube-auto-en` or `lrclib: Alan Walker - On My Way`. The
+  video title is fetched best-effort with yt-dlp `--get-title`
+  (`src/download.ts`, `ResolvedInput.videoTitle`) for the lyrics
+  lookup; a missing title skips lrclib. `transcript.json` is now
+  always written after the transcribe step (this also closes the old
+  gap where the whisper.cpp path never wrote it).
+- **Music decision survives the lyrics transcript** (`src/pipeline.ts`,
+  `JobState.isMusic` + `pickMomentsFor(..., musicOverride)`): the
+  even-split decision is computed from the Whisper transcript and
+  persisted, so a lyrics transcript (whose coverage would otherwise
+  look like speech) cannot collapse a music video back into
+  lyric-moment clips.
+
+### Fixed
+- **Thumbnail crash on titles with an apostrophe** (`src/clip.ts`,
+  `escapeDrawtext()`): ffmpeg's filter parser treats `\'` as
+  end-of-quote, so a title like "He's burning him..." split the
+  filtergraph at the next comma and killed the whole run with "No such
+  filter: 'but just that he uses...'". The apostrophe is now rendered
+  as the typographic ’ (U+2019), which looks identical in the
+  thumbnail. Proven with a direct ffmpeg test (old escaping fails, new
+  one passes). This blocked the v0.1.11 E2E on the Alan Walker video,
+  whose Whisper garble title contains an apostrophe.
+
+### Known behaviour
+- The lrclib alignment honestly returns null on the Alan Walker test
+  video: Whisper tiny's garble shares no content words with the real
+  lyrics (the only >=2-word overlaps are stopwords — "in"+"the",
+  "the"+"to" — pointing at four mutually inconsistent offsets), so the
+  lyrics path falls back to Whisper there. The aligner itself is
+  proven by a synthetic matching transcript (offset 158.6 s, 21
+  aligned segments). Real lyric captions on this video come through
+  the sidecar path instead.
+- YouTube subtitle download from this VM is rate-limited by YouTube
+  (HTTP 429, shared IP) and could NOT be verified here; phone
+  acceptance will prove the YouTube-subs fetch. The lrclib fetch from
+  the VM works (200).
+- When YouTube subtitles supply the transcript, the music check runs
+  on the subtitle text, so a heavily-captioned song may yield lyric
+  moments instead of even split; the persisted `isMusic` flag only
+  covers the Whisper/lyrics path.
+- On this VM the faster-whisper backend sometimes fails to load its
+  model because the HuggingFace revision check hits the egress proxy
+  (`SSLError: WRONG_VERSION_NUMBER`); the built-in fallback then
+  transcribes with whisper.cpp instead, so the run still succeeds but
+  the transcript (and its segment boundaries) come from whisper.cpp.
+  This is intermittent proxy flakiness, not an MCP bug: the same
+  `transcribe_video` call used faster-whisper on other runs, and the
+  CLI pipeline is unaffected in the same way. Setting
+  `HF_HUB_OFFLINE=1` once the model is cached would avoid the check;
+  that is a candidate fix for a later release, not this one.
+
 ## [0.1.10] - 2026-12-05
 
 ### Added

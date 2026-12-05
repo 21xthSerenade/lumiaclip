@@ -9,8 +9,11 @@
 ## 1. What LumiaClip is (and is not)
 
 **Is:** a free, open-source tool that turns a long video into short vertical
-(9:16) clips. It transcribes with local Whisper (free, no API key), finds
-the best moments, cuts the clips with burned-in captions, and generates a
+(9:16) clips. It gets captions subtitle-first — subtitles that already
+exist with the video (YouTube captions, embedded subtitles, a sidecar
+subtitle file), then real song lyrics from lrclib for music videos,
+then local Whisper (free, no API key) — finds the best moments, cuts
+the clips with burned-in captions, and generates a
 title, description, SEO tags, and thumbnails for each clip. It has an
 interactive CLI (`lumia`), a direct command mode, and an MCP server
 (`lumiaclip-mcp`) with 7 tools. The in-product AI is called **Lumia Agent**.
@@ -155,7 +158,10 @@ run manifests at the project root):
 - `clip-01-thumb.jpg` and `clip-01-thumb-alt.jpg` — two thumbnail options
   (1 = middle frame, 2 = early frame; best frame + title overlaid). The
   user picks one.
-- `transcript.json` — the Whisper transcript (word-timed).
+- `transcript.json` — the transcript (word-timed; from subtitles, lrclib
+  lyrics, or Whisper — `source` field says which). Subtitle-derived
+  transcripts carry line timings only, so their word timings are
+  synthesized evenly across each cue.
 - `moments.json` — the chosen moments.
 - `job-state.json` — job state used for resume (see §9.6).
 - `project.json` — project metadata (name, settings, clip count).

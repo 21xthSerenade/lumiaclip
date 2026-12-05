@@ -312,7 +312,18 @@ function escapeFilterPath(p: string): string {
 }
 
 function escapeDrawtext(text: string): string {
-  return text.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/:/g, "\\:").replace(/%/g, "\\%");
+  // A literal ' cannot be escaped inside a drawtext value: ffmpeg's
+  // filter parser treats \' as end-of-quote, so a title like "He's..."
+  // splits the filtergraph at the next comma and kills the whole run
+  // (proven: "No such filter: 'but just that he uses...'"). Use the
+  // typographic apostrophe instead — it renders identically in the
+  // thumbnail. Titles with apostrophes are common (Whisper lyrics
+  // especially), so this is not an edge case.
+  return text
+    .replace(/\\/g, "\\\\")
+    .replace(/'/g, "\u2019")
+    .replace(/:/g, "\\:")
+    .replace(/%/g, "\\%");
 }
 
 /**
