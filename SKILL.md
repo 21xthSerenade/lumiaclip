@@ -43,12 +43,20 @@ npm run build
 npm start            # opens the interactive `lumia` menu
 ```
 
-Prerequisites: Node.js >= 20, ffmpeg, Python 3 + faster-whisper (for
-transcription), yt-dlp (for links). No API keys. No accounts. Missing
-pieces fail clearly rather than silently: no ffmpeg → the render fails
+Prerequisites: Node.js >= 20, ffmpeg, Python 3 + a transcription
+backend, yt-dlp (for links). No API keys. No accounts. Transcription is
+auto-selected: faster-whisper first, whisper.cpp second (the tiny model
+downloads on first use), graceful no-transcriber fallback if neither is
+available. On Kali Linux (ARM) Python 3.14 cannot install faster-whisper
+(no PyAV wheel), so use the whisper.cpp route: run
+`bash scripts/setup-kali.sh`, then `lumia doctor` to verify. On
+Linux/macOS run `bash scripts/setup.sh` instead. Missing pieces fail
+clearly rather than silently: no ffmpeg → the render fails
 with a spawn error; no Whisper → transcription is skipped and clips fall
 back to equal split; no yt-dlp → link downloads fail and the tool asks
-for the file instead.
+for the file instead. `lumia doctor` checks every dependency and prints
+exactly what to run for each problem — run it first when something is
+wrong.
 
 First clip (interactive): `npm start` → `1. Clip a video` → type the file
 path (or paste a link) → pick platform → pick mode → confirm the summary →
@@ -72,7 +80,8 @@ lumia clip /path/to/video.mp4 --platform tiktok --mode auto
 | 5 | Settings | Defaults, output folder, parallel jobs, caption style |
 | 6 | Help | What each menu item does + direct-mode examples |
 | 7 | Connect AI Agent | Prints the exact MCP config + VM install steps |
-| 8 | Exit | Quit |
+| 8 | Doctor | Checks every dependency (OK / MISSING / BROKEN) + what to run |
+| 9 | Exit | Quit |
 
 Rules the menu follows: choices are shown as a summary before running;
 every job shows a progress bar **with percentage**; the queue is always
@@ -192,7 +201,7 @@ moment exists, it says so.
 
 ## 8. MCP tools (exact — 7 tools)
 
-Server: `lumiaclip` v0.1.0, stdio transport. Start: `npm run mcp` or the
+Server: `lumiaclip` v0.1.2, stdio transport. Start: `npm run mcp` or the
 `lumiaclip-mcp` bin. Config for Claude/Cursor/etc. (also printed by menu 7,
 Connect AI Agent):
 
@@ -209,7 +218,7 @@ the MCP server auto-connects. No API key, no account.
 | Tool | What it does | Key params |
 |---|---|---|
 | `download_video` | File path or social link (yt-dlp) → local file path | `input` (path or URL) |
-| `transcribe_video` | Local Whisper → word-timed transcript | `file`, `language?` (`en`/`id`/`auto`, default `auto`) |
+| `transcribe_video` | Local Whisper (faster-whisper or whisper.cpp, auto-selected) → word-timed transcript | `file`, `language?` (`en`/`id`/`auto`, default `auto`) |
 | `analyse_moments` | Score segments, pick best non-overlapping moments | `transcript`, `targetLength` (default 30), `maxClips` (default 5) |
 | `cut_clips` | Cut 9:16 clips for given moments, captions burned in | `file`, `moments`, `transcript?`, `platform?` (default `tiktok`), `language?` (default `en`), `captionStyle?` |
 | `clip_assets` | Title, description, SEO tags, thumbnail for one clip | `file`, `atSeconds`, `text`, `language?` (default `en`), `platform?` (default `tiktok`), `outputPath` |
@@ -285,7 +294,9 @@ settings changed.
 | Error | Cause | Fallback | Tell the user |
 |---|---|---|---|
 | Link download failed | Site blocks yt-dlp / video private / geo-blocked | Ask for the file directly | "The link could not be downloaded. Please provide the video file instead." |
-| Whisper missing | faster-whisper / Python not installed | Empty transcript, `fromWhisper=false`; clips fall back to equal time split (any mode) | "Transcription was skipped (Whisper not available). Clips were cut by equal split." |
+| Whisper missing | Neither faster-whisper nor whisper.cpp is installed | Empty transcript, `fromWhisper=false`; clips fall back to equal time split (any mode) | "Transcription was skipped (Whisper not available). Clips were cut by equal split." |
+| whisper.cpp binary missing | whisper-cli not built / not on PATH (Kali Linux path) | Falls back to faster-whisper if present, else no-transcriber fallback | "whisper.cpp is not installed. Run scripts/setup-kali.sh (Kali Linux) or scripts/setup.sh to build it." |
+| Whisper model download failed | Offline / HuggingFace unreachable on first use | Clear error + fallback, never a fake transcript | "The Whisper model could not be downloaded. Check the connection and try again." |
 | ffmpeg missing | ffmpeg not installed | Hard stop, nothing can render | "ffmpeg is required (spawn failed). Install it, then run again." |
 | No transcript for moment swap | Transcription was skipped | Cannot pick another moment | "No transcript to pick another moment from." |
 | No other good moment | All good moments already used / none left | Keep the current clip | "No other good moment found." |
@@ -300,8 +311,10 @@ Never show a bare stack trace as the only output. Always `Error:` +
 
 - Whisper runs locally with the `tiny` model, hardcoded in the pipeline
   (`model: "tiny"` in `pipeline.ts` and the `transcribe_video` tool).
-  There is no model selection in v0.1.0; transcription time grows with
-  video length.
+  There is no model selection in v0.1.2; transcription time grows with
+  video length. The backend is auto-selected (faster-whisper →
+  whisper.cpp); force one with `LUMIA_TRANSCRIBER=faster-whisper|
+  whisper-cpp|none`.
 - yt-dlp downloads can be blocked by the site; some links will fail and
   that is expected — use the file fallback.
 - CLI preview is frames + open-in-player, not smooth in-terminal video.

@@ -46,7 +46,7 @@ Three ways to use it:
 | Language | TypeScript 5.6, Node.js **>= 20**, ESM (`"type": "module"`) | One language for CLI + MCP + web later |
 | MCP | `@modelcontextprotocol/sdk` ^1.17.0, stdio transport | Official SDK; agents connect over stdio |
 | Video | **ffmpeg** via subprocess (never a native binding) | Available everywhere, scriptable |
-| Transcription | **faster-whisper** via `python/transcribe.py` (subprocess) | Free, local, word-timed; no API key |
+| Transcription | **faster-whisper** via `python/transcribe.py` (subprocess), **whisper.cpp** binary via `src/transcribe.ts` (subprocess) | Free, local, word-timed; no API key. Auto-select: faster-whisper → whisper.cpp → no-transcriber fallback. Override: `LUMIA_TRANSCRIBER=faster-whisper\|whisper-cpp\|none` |
 | Download | **yt-dlp** via subprocess | YouTube, Twitch, Kick, other streaming sites |
 | Runtime deps | Only `@modelcontextprotocol/sdk` | Everything else is Node built-ins + subprocesses |
 | Dev deps | `typescript`, `@types/node` | |
@@ -75,6 +75,7 @@ lumiaclip/
 │   │                    # `--help`, runs the interactive menu or direct mode
 │   ├── cli.ts           # Interactive menu, direct mode, settings, results screen
 │   ├── chat.ts          # In-CLI chat with Lumia Agent (corrections, instructions)
+│   ├── doctor.ts        # `lumia doctor`: dependency checks + plain-language fixes
 │   ├── mcp.ts           # MCP server + 7 tools (see §12)
 │   ├── config.ts        # Defaults, platform presets, config file load/save
 │   ├── types.ts         # Shared types (LumiaConfig, PlatformPreset, RunResult, ...)
@@ -92,8 +93,12 @@ lumiaclip/
 │   └── util.ts          # Small shared helpers
 ├── python/
 │   └── transcribe.py    # faster-whisper entry point (word-timed JSON out)
+├── scripts/
+│   ├── setup-kali.sh    # Full setup for Kali Linux (ARM): toolchain + backend pick
+│   └── setup.sh         # Setup for Linux/macOS (checks system deps, no sudo)
 ├── test/
-│   └── mcp-smoke.mjs    # MCP smoke test (run: npm test)
+│   ├── mcp-smoke.mjs    # MCP smoke test (run: npm test)
+│   └── pty-drive.py     # PTY driver for the interactive CLI (see §14, item 5)
 └── docs/
     └── DESIGN.md        # Web UI design direction (v0.2.0, reference only)
 ```
@@ -180,8 +185,14 @@ download → transcribe → analyse → clip → complete
    (desktop drag & drop into the terminal; the CLI cannot upload files) or a
    social-media link (YouTube, Twitch, Kick, other streaming sites) downloaded
    with yt-dlp. Output: a local video file path.
-2. **transcribe** — `transcribe.ts` → `python/transcribe.py` (faster-whisper).
-   Output: word-timed transcript segments. If Whisper is unavailable, return
+2. **transcribe** — `transcribe.ts`. Backend auto-select, in order:
+   faster-whisper (`python/transcribe.py`) → whisper.cpp binary
+   (`whisper-cli`, older builds `main`, word timestamps via `-ojf` full
+   JSON, converted to the same Transcript shape) → no transcriber.
+   The whisper.cpp tiny model (`ggml-tiny.bin`) downloads on first use
+   from the official HuggingFace ggml repo into the standard cache dir.
+   Override with `LUMIA_TRANSCRIBER=faster-whisper|whisper-cpp|none`.
+   Output: word-timed transcript segments. If no backend works, return
    an empty transcript with `fromWhisper=false` and a fallback note — never
    fake a transcript.
 3. **analyse** — `analyze.ts: pickMoments()`. Score transcript segments for
@@ -277,6 +288,14 @@ what failed. Rules:
 - Whisper missing: transcribe returns an empty transcript with
   `fromWhisper=false`; clipping still works on uniform split (fixed-length
   mode), and the user is told transcription was skipped.
+- whisper.cpp binary missing: the backend falls back (faster-whisper if
+  present, else no-transcriber fallback). `lumia doctor` reports it as
+  BROKEN with the fix: `scripts/setup-kali.sh` (Kali Linux) or
+  `scripts/setup.sh` — they build whisper.cpp from source.
+- Whisper model download failed (offline): clear error + fallback, never a
+  fake transcript. `lumia doctor` reports the model row as MISSING with
+  the fix: check the connection and re-run the setup script (or let the
+  first transcription download it).
 - Whisper failing with `MaxRetryError ... huggingface.co ... SSLError`
   even though the model is cached: transient proxy/network flake.
   faster-whisper still contacts the HuggingFace API for a revision check
@@ -311,7 +330,9 @@ Interactive menu (`lumia`, no args). Menu items, in order:
 7. **Connect AI Agent** — prints the exact MCP config for Claude/Cursor/
    other agents plus the VM install steps (clone repo → `npm install` →
    MCP auto-connects). Text is in `cli.ts: printConnectInfo()`.
-8. **Exit**.
+8. **Doctor** — runs `lumia doctor`: dependency table (OK / MISSING /
+   BROKEN) with plain-language fixes (see §9).
+9. **Exit**.
 
 **Direct mode (exact syntax):**
 
@@ -379,13 +400,13 @@ instruct. Supported intents (English and Indonesian):
 ## 12. MCP server (exact tool list)
 
 Server name `lumiaclip`, version = `VERSION` in `config.ts` (currently
-`0.1.0`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
+`0.1.2`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
 Seven tools, in `src/mcp.ts`:
 
 | Tool | Purpose |
 |---|---|
 | `download_video` | Resolve a file path or social link (yt-dlp) → local file path. Params: `input` |
-| `transcribe_video` | Local Whisper (faster-whisper) → word-timed transcript; empty + `fromWhisper=false` fallback when unavailable. Params: `file`, `language?` (`en`/`id`/`auto`, default `auto`) |
+| `transcribe_video` | Local Whisper (faster-whisper or whisper.cpp, auto-selected) → word-timed transcript; empty + `fromWhisper=false` fallback when unavailable. Params: `file`, `language?` (`en`/`id`/`auto`, default `auto`) |
 | `analyse_moments` | Score transcript segments, pick best non-overlapping moments. Params: `transcript`, `targetLength` (default 30), `maxClips` (default 5) |
 | `cut_clips` | Cut vertical 9:16 clips for given moments, captions burned in. Params: `file`, `moments`, `transcript?`, `platform?` (default `tiktok`), `language?` (default `en`), `captionStyle?` (`highlight`/`classic`) |
 | `clip_assets` | Title, description, SEO tags, thumbnail for one clip. Params: `file`, `atSeconds`, `text`, `language?` (default `en`), `platform?` (default `tiktok`), `outputPath` |

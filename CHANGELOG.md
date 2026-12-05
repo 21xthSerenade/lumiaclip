@@ -3,6 +3,71 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.2] - 2026-12-05
+
+### Added
+- **whisper.cpp transcription backend** (`src/transcribe.ts`): auto-select
+  order is now faster-whisper → whisper.cpp (`whisper-cli`, older builds
+  `main`) → graceful no-transcriber fallback (empty transcript,
+  `fromWhisper=false`, unchanged). The whisper.cpp backend runs the binary
+  with word timestamps (`-ojf` full JSON) and converts the output into the
+  same Transcript shape, so analyse/clip/captions work unchanged. Model is
+  `tiny` (ggml), downloaded on first use from the official HuggingFace
+  ggml repo into the standard cache dir; a failed download is a clear
+  error + fallback, never a fake transcript. Override with
+  `LUMIA_TRANSCRIBER=faster-whisper|whisper-cpp|none`.
+  Why: on Kali Linux (ARM) Python 3.14 has no PyAV wheel and PyAV will not
+  build from source, so faster-whisper cannot install there.
+- **`lumia doctor`** (`src/doctor.ts`, menu item 8, `lumia doctor` direct
+  command): checks Node.js, ffmpeg, ffprobe, yt-dlp, Python 3,
+  faster-whisper, whisper-cli, the tiny model file, and the selected
+  transcription backend. Prints a plain-language table (OK / MISSING /
+  BROKEN) with exactly what to run for each problem. Never prints a raw
+  stack trace as the only output.
+- **Setup scripts** (`scripts/setup-kali.sh` for Kali Linux (ARM),
+  `scripts/setup.sh` for Linux/macOS): install the toolchain, pick the
+  working transcription backend automatically (Python 3.14+ goes straight
+  to the whisper.cpp route instead of failing on `pip install
+  faster-whisper`), build whisper.cpp from source when needed, download
+  the tiny model, then run `lumia doctor` to verify.
+- Prebuilt-binary finding, recorded in the README install section:
+  upstream whisper.cpp publishes **no prebuilt Android/Bionic binary**
+  (latest release v1.9.6 has 0 assets; nightly builds ship a glibc-only
+  `whisper-bin-ubuntu-arm64.tar.gz` that cannot run on Kali Linux (ARM)),
+  so the Kali Linux path builds whisper.cpp from source (cmake + clang,
+  about 5 minutes).
+
+### Fixed
+- `commandExists` in `src/util.ts` spawned the shell builtin `command -v`,
+  which always failed, so `lumia doctor` wrongly reported ffmpeg/ffprobe
+  as MISSING. It now scans PATH directly (portable: the `which` binary
+  does not exist on Kali Linux).
+
+### Changed
+- Naming: "Kali Linux" is now the single generic name for the on-device
+  test environment everywhere in the repo (docs, scripts, code comments,
+  help text, `lumia doctor` output). No "Termux" word remains in any
+  tracked repo file. Already-pushed git history was not rewritten.
+- `lumia doctor` is menu item 8; Exit moved to item 9.
+
+### Verification (VM build checks only — NOT final acceptance)
+- `npm run build` clean, `npm test` (MCP smoke, workspace sample) green:
+  1 clip, score 79, `fromWhisper: true` (faster-whisper regression).
+- Backend comparison on the same 70 s narrated video: faster-whisper
+  6.8 s, 11 segments, 183 words; whisper.cpp 13.2 s, 11 segments,
+  186 words; identical normalized text (931 chars, same first words).
+- Whisper.cpp-only end-to-end clip (`LUMIA_TRANSCRIBER=whisper-cpp`):
+  1 clip, score 79, hook 60 (Good), captions burned in, `.srt` + 2
+  thumbnails exported.
+- `scripts/setup.sh` ran end-to-end clean on the VM (14 s, all 9 doctor
+  checks OK). `scripts/setup-kali.sh` syntax-checked only: its `pkg`
+  branch cannot run on this VM (no `pkg`), so it is unverified until the
+  Kali Linux run.
+- Acceptance items below are **not** final until run on Kali Linux (see
+  `AGENTS.md` §14.1): `lumia doctor` output, setup-kali.sh full run,
+  whisper.cpp transcription + clip, chat render, parallel jobs = 2, yt-dlp
+  live link, preview-server browser check.
+
 ## [0.1.1] - 2026-12-05
 
 ### Fixed
