@@ -1,7 +1,8 @@
 // Small shell / ffmpeg helpers shared by the pipeline and the MCP server.
 
 import { execFile, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
+import { join } from "node:path";
 import { lumiaError } from "./types.js";
 
 export interface RunOptions {
@@ -57,12 +58,28 @@ export function which(cmd: string): boolean {
 }
 
 export async function commandExists(cmd: string): Promise<boolean> {
-  try {
-    await runCmd("command", ["-v", cmd]);
-    return true;
-  } catch {
-    return false;
+  // NOTE: do not spawn `command -v` — `command` is a shell builtin, not a
+  // binary, so spawn fails everywhere; and the `which` binary does not
+  // exist on Termux. Scan PATH directly: works on Linux, macOS and Termux.
+  if (cmd.includes("/")) {
+    try {
+      accessSync(cmd, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
   }
+  const path = process.env.PATH ?? "";
+  for (const dir of path.split(":")) {
+    if (!dir) continue;
+    try {
+      accessSync(join(dir, cmd), constants.X_OK);
+      return true;
+    } catch {
+      // Not here, keep looking.
+    }
+  }
+  return false;
 }
 
 /** Duration of a media file in seconds, via ffprobe. */
