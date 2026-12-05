@@ -94,7 +94,7 @@ lumia clip <input...> [--platform tiktok|shorts|reels|custom]
                       [--mode auto|30|60|mixed]
                       [--lang en|id]
                       [--length N]
-                      [--caption-style highlight|classic]
+                      [--caption-style highlight|classic|pop|neon|minimal]
 ```
 
 - `<input...>` — one or more inputs: a local file path (drag & drop a file
@@ -105,8 +105,9 @@ lumia clip <input...> [--platform tiktok|shorts|reels|custom]
   or `mixed` (mix of 30 s and 60 s where the platform allows).
 - `--lang` — content language, `en` (default) or `id`.
 - `--length N` — fixed clip length in seconds (with `--mode 30/60`).
-- `--caption-style` — `highlight` (word-by-word, default) or `classic`
-  (bottom captions).
+- `--caption-style` — caption preset: `highlight` (word-by-word, default),
+  `neon` (word-by-word, cyan), `pop` (one big word at a time), `classic`
+  (bottom captions), `minimal` (small, subtle, bottom).
 - Direct mode is non-interactive: it exports everything, no preview step.
   Exit code `0` = success, `1` = error (prints `Error:` + `Fallback:`).
 
@@ -161,9 +162,16 @@ run manifests at the project root):
 (first 3 seconds — the part that decides stay vs. scroll; ≥ 75 Strong,
 ≥ 55 Good, otherwise Weak). Heuristic only, never call it a virality score.
 
-**Captions:** `highlight` = word-by-word highlight (TikTok style, centred
-in the middle band); `classic` = bottom captions, raised onto the safe-zone
-bottom edge. Default `highlight`. Both stay inside the **universal safe
+**Captions:** presets `highlight` (word-by-word, yellow), `neon`
+(word-by-word, cyan), `pop` (one big word at a time), `classic`
+(whole-line, bottom), `minimal` (small, subtle, bottom). Default
+`highlight`. The word-by-word presets sit in the lower-middle band
+(baseline around y = 760), never dead-centre; `classic`/`minimal` sit
+on the safe-zone bottom edge. Non-speech markers like "[MUSIC
+PLAYING]" never become captions; short adjacent lines are merged so a
+line never changes faster than ~0.8 s during continuous speech (Pop
+exempt by design); `captionOffsetMs` (-500 to 500 ms, Settings option
+9) shifts all caption times. All stay inside the **universal safe
 zone**: one zone for ALL platforms (TikTok, Shorts, IG Reels, FB Reels) —
 left 8% to right 82% of the 720×1280 frame (clear of the right-side action
 buttons), top 14% to bottom 70% (clear of the top UI and the bottom bar).
@@ -184,7 +192,7 @@ Indonesian. Supported intents:
 | Say (EN / ID) | What happens |
 |---|---|
 | "use thumbnail 2" / "use the other thumbnail" / "pakai thumbnail 2" | Switch that clip's thumbnail to the other option (no re-render) |
-| "use highlight captions" / "use classic captions" (also `klasik` / `biasa`) | Switch caption style, re-render the clips |
+| "use highlight captions" / "use classic captions" / "use pop captions" / "use neon captions" / "use minimal captions" | Switch caption preset, re-render the clips |
 | "use the second-best moment for clip 2" / "pakai momen terbaik kedua" | Replace clip 2's moment with the next-best non-overlapping moment |
 | "make clip 2 60 seconds" / "klip 2 jadi 60 detik" | Rebuild clip 2 at the new length (10–300 s) |
 | "change the title of clip 1 to X" / "ganti judul klip 1 jadi X" | New title + regenerated thumbnail |

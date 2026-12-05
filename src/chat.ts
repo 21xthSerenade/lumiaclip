@@ -19,7 +19,7 @@
 
 import { pickMoments } from "./analyze.js";
 import { loadTranscript, rebuildClip, saveResult, swapThumbnail } from "./pipeline.js";
-import type { RunResult } from "./types.js";
+import type { CaptionStyle, RunResult } from "./types.js";
 
 export interface ChatReply {
   text: string;
@@ -103,13 +103,13 @@ export async function handleChatMessage(
     };
   }
 
-  // Caption style: "use highlight captions" / "use classic captions".
-  const styleMatch = lower.match(/caption[s]?\s+(highlight|klasik|classic|biasa)/) ??
-    lower.match(/(highlight|classic|klasik)\s+caption[s]?/) ??
-    lower.match(/gaya caption\s+(highlight|klasik|classic|biasa)/);
+  // Caption preset: "use highlight captions" / "use pop captions" / ...
+  const styleMatch = lower.match(/caption[s]?\s+(highlight|classic|pop|neon|minimal|klasik|biasa)/) ??
+    lower.match(/(highlight|classic|pop|neon|minimal|klasik)\s+caption[s]?/) ??
+    lower.match(/gaya caption\s+(highlight|classic|pop|neon|minimal|klasik|biasa)/);
   if (styleMatch) {
     const raw = styleMatch[1];
-    const style = raw === "highlight" ? "highlight" : "classic";
+    const style: CaptionStyle = raw === "klasik" || raw === "biasa" ? "classic" : (raw as CaptionStyle);
     for (const clip of result.clips) {
       await rebuildClip(result, clip.index, { captionStyle: style });
     }
@@ -117,7 +117,7 @@ export async function handleChatMessage(
     saveResult(result);
     return {
       text: id
-        ? `Gaya caption diganti ke ${style === "highlight" ? "highlight (kata-per-kata)" : "klasik (bawah)"} dan semua klip di-render ulang.`
+        ? `Gaya caption diganti ke ${style} dan semua klip di-render ulang.`
         : `Caption style switched to ${style} and all clips re-rendered.`,
       changed: true,
     };

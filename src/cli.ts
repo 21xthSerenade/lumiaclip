@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { handleChatMessage } from "./chat.js";
+import { CAPTION_PRESET_LIST } from "./clip.js";
 import { runDoctor } from "./doctor.js";
 import { PLATFORMS, VERSION, loadConfig, platformById, repoRoot, saveConfig } from "./config.js";
 import { t } from "./i18n.js";
@@ -261,7 +262,7 @@ async function clipFlow(
     `  Platform: ${preset.name} (max ${preset.maxClipSeconds}s per clip)`,
     `  Mode:     ${mode}${length ? ` (${length}s)` : ""}`,
     `  Language: ${contentLanguage}`,
-    `  Captions: ${cfg.captionStyle ?? "highlight"} (universal safe zone: middle band, clear of buttons + bottom bar)`,
+    `  Captions: ${cfg.captionStyle ?? "highlight"} (lower-middle band, clear of faces + bottom bar)`,
     `  Output:   ${cfg.outputDir}`,
   ])}`);
   const go = await ask(rl, "Run? [Y/n]: ");
@@ -302,6 +303,7 @@ async function clipFlow(
         autoMaxClips: cfg.autoMaxClips,
         parallelJobs: cfg.parallelJobs,
         captionStyle: cfg.captionStyle ?? "highlight",
+        captionOffsetMs: cfg.captionOffsetMs ?? 0,
         resumeDir,
         onProgress: (stage, done, total) => printProgress(stage, done, total),
       });
@@ -357,12 +359,13 @@ async function settingsMenu(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
       `  5. Max clips (AUTO mode): ${cfg.autoMaxClips === 0 ? "no limit" : cfg.autoMaxClips}`,
       `  6. Interface:             ${cfg.interface}${cfg.interface === "web" ? ` (${t(lang, "interfaceNote")})` : ""}`,
       `  7. Parallel jobs:         ${cfg.parallelJobs} clip${cfg.parallelJobs > 1 ? "s" : ""} at a time`,
-      `  8. Caption style:         ${cfg.captionStyle ?? "highlight"} (highlight = word-by-word, classic = bottom captions)`,
-      `  9. Back`,
+      `  8. Caption style:         ${cfg.captionStyle ?? "highlight"} (${CAPTION_PRESET_LIST.map((p) => p.id).join(", ")})`,
+      `  9. Caption offset:        ${cfg.captionOffsetMs ?? 0} ms (-500 to 500, 0 = no shift)`,
+      `  10. Back`,
     ])}`);
-    const raw = await ask(rl, `${t(lang, "promptChoice")} [1-9]: `);
+    const raw = await ask(rl, `${t(lang, "promptChoice")} [1-10]: `);
     const choice = parseInt(raw, 10);
-    if (choice === 9 || Number.isNaN(choice)) return cfg;
+    if (choice === 10 || Number.isNaN(choice)) return cfg;
     let next = { ...cfg };
     if (choice === 1) {
       const ids = Object.keys(PLATFORMS) as PlatformId[];
@@ -397,12 +400,12 @@ async function settingsMenu(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
         next.parallelJobs = n;
       }
     } else if (choice === 8) {
-      const n = await pickNumber(rl, "Caption style", [
-        "Highlight — word-by-word, TikTok style (default)",
-        "Classic — whole-line captions at the bottom",
-      ]);
-      if (n === 1) next.captionStyle = "highlight";
-      else if (n === 2) next.captionStyle = "classic";
+      const n = await pickNumber(rl, "Caption style", CAPTION_PRESET_LIST.map((p) => `${p.label} — ${p.blurb}`));
+      if (n >= 1 && n <= CAPTION_PRESET_LIST.length) next.captionStyle = CAPTION_PRESET_LIST[n - 1].id;
+    } else if (choice === 9) {
+      const rawMs = await ask(rl, "Caption offset in ms (-500 to 500, 0 = no shift): ");
+      const n = parseInt(rawMs, 10);
+      if (Number.isFinite(n) && n >= -500 && n <= 500) next.captionOffsetMs = n;
     } else {
       console.log(fail(t(lang, "invalidChoice")));
       continue;
@@ -571,7 +574,7 @@ export function parseDirectArgs(argv: string[]): DirectArgs | null {
     else if (a === "--length" && argv[i + 1]) out.length = parseInt(argv[++i], 10);
     else if (a === "--caption-style" && argv[i + 1]) {
       const s = argv[++i];
-      if (s === "highlight" || s === "classic") out.captionStyle = s;
+      if (CAPTION_PRESET_LIST.some((p) => p.id === s)) out.captionStyle = s as CaptionStyle;
     }
   }
   if (out.inputs.length === 0) return null;
@@ -590,6 +593,7 @@ export async function runDirect(args: DirectArgs): Promise<number> {
       autoMaxClips: cfg.autoMaxClips,
       parallelJobs: cfg.parallelJobs,
       captionStyle: args.captionStyle ?? cfg.captionStyle ?? "highlight",
+      captionOffsetMs: cfg.captionOffsetMs ?? 0,
       onProgress: (stage, done, total) => printProgress(stage, done, total),
     });
     for (const run of runs) {

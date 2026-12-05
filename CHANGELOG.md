@@ -3,6 +3,38 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.8] - 2026-12-05
+
+### Added
+- **Caption presets, like OpusClip's style gallery** (`src/clip.ts`,
+  `CAPTION_PRESETS`): five looks, pick one in Settings (option 8) or
+  `--caption-style`: **Highlight** (word-by-word, yellow, default),
+  **Neon** (word-by-word, bright cyan), **Pop** (one big word at a
+  time), **Classic** (whole-line, bottom), **Minimal** (small, subtle,
+  bottom). MCP `captionStyle` accepts all five.
+- **Caption offset setting** (`captionOffsetMs`, Settings option 9,
+  -500 to 500 ms, default 0): a one-time calibration when captions
+  feel systematically late or early. It shifts every caption time;
+  it does not fix per-word Whisper timestamp jitter.
+
+### Changed
+- **Captions moved out of dead-centre** (`src/clip.ts`,
+  `LOWER_MIDDLE_MARGIN_V = 520`): the word-by-word presets now sit
+  in the lower-middle band (baseline around y = 760 on 720x1280),
+  below the speaker's face and above the bottom UI bar. The old
+  Alignment 5 dead-centre position covered faces.
+- **Music no longer becomes a caption** (`src/clip.ts`,
+  `isNonSpeech`): Whisper markers like "[MUSIC PLAYING]" are dropped
+  from the burned-in captions and the .srt. (Free-form hallucinated
+  words over music are not yet filtered; that needs per-word
+  confidence, a future step.)
+- **Caption lines no longer flash by** (`MIN_CHUNK_SECONDS`): short
+  adjacent lines are merged (up to 8 words, never across a silence
+  gap), so a line never changes faster than ~0.8 s during continuous
+  speech. An isolated rapid burst still shows briefly, because the
+  words really are that fast. (Pop is exempt by design: one word at a
+  time, exactly when spoken.)
+
 ## [0.1.7] - 2026-12-05
 
 ### Changed

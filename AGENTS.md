@@ -149,7 +149,8 @@ Config file: `~/.config/lumiaclip/config.json`. Created on first run.
 | `outputDir` | platform clips folder (see below) | Where project folders are created |
 | `autoMaxClips` | `0` (no limit) | Max clips in auto mode (0 = no limit, 1-50, set in Settings) |
 | `parallelJobs` | `1` | How many clips render at once (see warning below) |
-| `captionStyle` | `"highlight"` | `highlight` (word-by-word) or `classic` (bottom) |
+| `captionStyle` | `"highlight"` | Caption preset: `highlight`, `neon`, `pop`, `classic`, `minimal` |
+| `captionOffsetMs` | `0` | Caption timing shift in ms (-500 to 500) |
 
 **Parallel warning:** when the user raises `parallelJobs`, the CLI must show
 a warning that it needs higher specs (CPU/RAM) and fast internet for link
@@ -253,12 +254,16 @@ Example, exact: a 1:40 (100 s) video with 30 s chosen =
 **4 × 30 s + 1 × 20 s**. Never drop the remainder, never pad it.
 
 **Auto mode:** the AI decides how many clips one video yields
-(default max 5, `autoMaxClips`). Moments must not overlap.
+(no cap by default, `autoMaxClips` 0 = no limit). Moments must not overlap.
 
 ### 8.1 Captions and safe zone (exact)
 
-- Caption styles: `highlight` = word-by-word highlight (TikTok style);
-  `classic` = bottom captions. Both stay inside the **universal safe zone**.
+- Caption presets (`CAPTION_PRESETS` in `src/clip.ts`, pick in Settings
+  option 8 or `--caption-style`): **highlight** = word-by-word karaoke
+  (yellow, default), **neon** = word-by-word karaoke (cyan), **pop** =
+  one big word at a time, **classic** = whole-line bottom captions,
+  **minimal** = small, subtle, bottom. All stay inside the **universal
+  safe zone**.
 - Universal safe zone (one zone for ALL platforms — TikTok, Shorts, IG
   Reels, FB Reels; no per-platform setup), defined as `SAFE_ZONE` in
   `src/clip.ts` on the **720×1280** frame:
@@ -266,13 +271,27 @@ Example, exact: a 1:40 (100 s) video with 30 s chosen =
     action buttons (like / comment / share rail) and the left edge;
   - top **14% (179 px)**, bottom **70% (896 px)** — clear of the top UI and
     the bottom bar (description, buttons, progress bar).
-  - `highlight` captions are vertically centred in the middle band (ASS
-    Alignment 5, karaoke `\k` tags, spoken word yellow, rest white).
-  - `classic` captions are bottom-centre (Alignment 2) raised onto the
+  - The word-by-word presets (highlight, neon, pop) sit in the
+    LOWER-MIDDLE band (ASS Alignment 2, `MarginV = 520`,
+    `LOWER_MIDDLE_MARGIN_V`, baseline around y = 760): below the
+    speaker's face, above the bottom bar. Never dead-centre (the old
+    Alignment 5 covered faces).
+  - `classic` and `minimal` are bottom-centre (Alignment 2) raised onto the
     safe-zone bottom edge (`MarginV = 1280 − 896 = 384`).
   - The thumbnail title box sits inside the same band (drawbox y=700,
     height=180, text y=730 on the 720×1280 canvas).
   Never place text at the right edge or the bottom edge.
+- Non-speech segments (Whisper markers like "[MUSIC PLAYING]") are
+  dropped from captions and the .srt (`isNonSpeech` in `src/clip.ts`):
+  music must never become a caption.
+- Short adjacent caption lines are merged (up to 8 words, never across
+  a silence gap), so a line never changes faster than ~0.8 s during
+  continuous speech (`MIN_CHUNK_SECONDS` in `src/clip.ts`). An isolated
+  rapid burst still shows briefly, because the words really are that
+  fast. Pop is exempt by design (one word at a time).
+- Caption timing shift: `captionOffsetMs` in config (Settings option 9,
+  -500 to 500 ms, default 0) shifts every caption time; it corrects a
+  constant late/early bias only, not per-word Whisper jitter.
 - Every clip also exports a **.srt** subtitle file (same name as the clip)
   so the user can edit captions in CapCut or similar.
 - Caption size: default **44 px**, adjustable in chat in steps of 8 px
@@ -380,7 +399,7 @@ lumia clip <input...> [--platform tiktok|shorts|reels|custom]
                       [--mode auto|30|60|mixed]
                       [--lang en|id]
                       [--length N]
-                      [--caption-style highlight|classic]
+                      [--caption-style highlight|classic|pop|neon|minimal]
 ```
 
 Multiple inputs = queue (processed in order). Direct mode is
@@ -422,8 +441,9 @@ instruct. Supported intents (English and Indonesian):
 
 - `"use thumbnail 2"` / `"use the other thumbnail"` / `"pakai thumbnail 2"`
   → switch that clip's thumbnail (`swapThumbnail()`).
-- `"use highlight captions"` / `"use classic captions"` (also `klasik` /
-  `biasa`) → switch caption style and re-render.
+- `"use highlight captions"` / `"use classic captions"` / `"use pop
+  captions"` / `"use neon captions"` / `"use minimal captions"` → switch
+  caption preset and re-render.
 - `"use the second-best moment for clip N"` / `"pakai momen terbaik kedua"`
   → replace clip N's moment with the next-best non-overlapping moment
   (`rebuildClip()`). If no transcript exists, say so; if no other good
@@ -454,7 +474,7 @@ Seven tools, in `src/mcp.ts`:
 | `download_video` | Resolve a file path or social link (yt-dlp) → local file path. Params: `input` |
 | `transcribe_video` | Local Whisper (faster-whisper or whisper.cpp, auto-selected) → word-timed transcript; empty + `fromWhisper=false` fallback when unavailable. Params: `file`, `language?` (`en`/`id`/`auto`, default `auto`) |
 | `analyse_moments` | Score transcript segments, pick best non-overlapping moments. Params: `transcript`, `targetLength` (default 30), `maxClips` (default 5) |
-| `cut_clips` | Cut vertical 9:16 clips for given moments, captions burned in. Params: `file`, `moments`, `transcript?`, `platform?` (default `tiktok`), `language?` (default `en`), `captionStyle?` (`highlight`/`classic`) |
+| `cut_clips` | Cut vertical 9:16 clips for given moments, captions burned in. Params: `file`, `moments`, `transcript?`, `platform?` (default `tiktok`), `language?` (default `en`), `captionStyle?` (preset id) |
 | `clip_assets` | Title, description, SEO tags, thumbnail for one clip. Params: `file`, `atSeconds`, `text`, `language?` (default `en`), `platform?` (default `tiktok`), `outputPath` |
 | `list_results` | List saved projects/results (newest first, via `listProjects()` — includes finished projects renamed to their title slug). Params: `limit?` (default 5) |
 | `clip_video` | End-to-end: input → finished clips (all stages in one call). Params: `input`, `platform?`, `mode?`, `language?`, `captionStyle?` |

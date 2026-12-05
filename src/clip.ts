@@ -40,6 +40,163 @@ export const SAFE_BOTTOM_Y = Math.round(SAFE_ZONE.height * SAFE_ZONE.bottom); //
 /** Side margins in px, so text never touches the left edge or the right rail. */
 export const SAFE_MARGIN_X = Math.round(SAFE_ZONE.width * SAFE_ZONE.left); // 58
 
+/**
+ * MarginV (px from the bottom edge) for the word-by-word caption presets.
+ * Puts the text in the LOWER-MIDDLE band (baseline around y = 760):
+ * below the speaker's face, above the bottom UI bar. The old dead-centre
+ * position (Alignment 5) covered the speaker's face, so it is gone.
+ */
+export const LOWER_MIDDLE_MARGIN_V = 520;
+
+/** ASS colours are &HAABBGGRR (alpha, blue, green, red). */
+const ASS_YELLOW = "&H0000FFFF";
+const ASS_WHITE = "&H00FFFFFF";
+const ASS_CYAN = "&H00FFFF00";
+const ASS_BLACK = "&H000000FF";
+const ASS_WHITE_FADED = "&H80FFFFFF"; // 50% transparent white
+
+export interface CaptionPreset {
+  id: CaptionStyle;
+  label: string;
+  blurb: string;
+  fontSize: number;
+  /** Colour a word turns into (karaoke) or the text colour. */
+  primary: string;
+  /** Colour of not-yet-spoken words (karaoke) / unused otherwise. */
+  secondary: string;
+  outline: number;
+  bold: boolean;
+  /** ASS alignment (2 = bottom-centre; all presets sit low, never dead-centre). */
+  alignment: number;
+  /** px from the bottom edge (Alignment 2). */
+  marginV: number;
+  /** Words per caption line. */
+  chunk: number;
+  /** Word-by-word karaoke highlight. */
+  karaoke: boolean;
+}
+
+/** Caption presets, like OpusClip's style gallery: pick a look, don't tweak ASS by hand. */
+export const CAPTION_PRESETS: Record<CaptionStyle, CaptionPreset> = {
+  highlight: {
+    id: "highlight", label: "Highlight", blurb: "word-by-word, TikTok style (default)",
+    fontSize: 44, primary: ASS_YELLOW, secondary: ASS_WHITE,
+    outline: 2, bold: true, alignment: 2, marginV: LOWER_MIDDLE_MARGIN_V, chunk: 4, karaoke: true,
+  },
+  neon: {
+    id: "neon", label: "Neon", blurb: "word-by-word, bright cyan highlight",
+    fontSize: 44, primary: ASS_CYAN, secondary: ASS_WHITE,
+    outline: 3, bold: true, alignment: 2, marginV: LOWER_MIDDLE_MARGIN_V, chunk: 4, karaoke: true,
+  },
+  pop: {
+    id: "pop", label: "Pop", blurb: "one big word at a time",
+    fontSize: 64, primary: ASS_YELLOW, secondary: ASS_WHITE,
+    outline: 2, bold: true, alignment: 2, marginV: LOWER_MIDDLE_MARGIN_V, chunk: 1, karaoke: false,
+  },
+  classic: {
+    id: "classic", label: "Classic", blurb: "whole-line captions at the bottom",
+    fontSize: 44, primary: ASS_WHITE, secondary: ASS_BLACK,
+    outline: 2, bold: true, alignment: 2, marginV: SAFE_ZONE.height - SAFE_BOTTOM_Y, chunk: 6, karaoke: false,
+  },
+  minimal: {
+    id: "minimal", label: "Minimal", blurb: "small, subtle, bottom",
+    fontSize: 30, primary: ASS_WHITE_FADED, secondary: ASS_BLACK,
+    outline: 1, bold: false, alignment: 2, marginV: SAFE_ZONE.height - SAFE_BOTTOM_Y, chunk: 6, karaoke: false,
+  },
+};
+
+export const CAPTION_PRESET_LIST: CaptionPreset[] = [
+  CAPTION_PRESETS.highlight, CAPTION_PRESETS.neon, CAPTION_PRESETS.pop,
+  CAPTION_PRESETS.classic, CAPTION_PRESETS.minimal,
+];
+
+/** True when a transcript segment is a non-speech marker Whisper emits for music, applause, silence, etc. These must never become captions. */
+export function isNonSpeech(text: string): boolean {
+  return /^\[.*\]$/.test(text.trim());
+}
+
+/** A caption line never shows for less than this, so fast Whisper word timings cannot make a line flash by. */
+const MIN_CHUNK_SECONDS = 0.8;
+
+interface CaptionChunk {
+  s: number;
+  e: number;
+  words: Array<{ word: string; start: number; end: number }>;
+}
+
+/**
+ * Collect caption chunks for one clip: words grouped by the preset's chunk
+ * size, non-speech segments dropped, times shifted to the clip plus the
+ * user's offset. Short adjacent chunks are merged (up to 8 words, never
+ * across a silence gap), so a line never changes faster than
+ * MIN_CHUNK_SECONDS during continuous speech. An isolated rapid burst
+ * still shows briefly, because the words really are that fast — merging
+ * across silence would leave stale text on screen.
+ */
+function collectChunks(
+  transcript: Transcript,
+  start: number,
+  end: number,
+  chunkSize: number,
+  offsetMs: number,
+): CaptionChunk[] {
+  const off = offsetMs / 1000;
+  const clipLen = end - start;
+  const items: Array<{ word: string; start: number; end: number }> = [];
+  for (const seg of transcript.segments) {
+    if (isNonSpeech(seg.text)) continue;
+    if (seg.words.length > 0) {
+      for (const w of seg.words) {
+        if (w.end > start && w.start < end) items.push(w);
+      }
+    } else if (seg.end > start && seg.start < end) {
+      // No word timings: the whole segment is one item.
+      items.push({ word: seg.text, start: seg.start, end: seg.end });
+    }
+  }
+  const chunks: CaptionChunk[] = [];
+  // Group words into chunks, but never group across a silence gap: a new
+  // chunk starts when the next word begins more than 0.5 s after the
+  // previous word ended (a pause, a new sentence, a new speaker).
+  const groups: Array<Array<{ word: string; start: number; end: number }>> = [];
+  let group: Array<{ word: string; start: number; end: number }> = [];
+  let prevEnd = -Infinity;
+  for (const w of items) {
+    if (group.length > 0 && (w.start - prevEnd > 0.5 || group.length >= chunkSize)) {
+      groups.push(group);
+      group = [];
+    }
+    group.push(w);
+    prevEnd = w.end;
+  }
+  if (group.length > 0) groups.push(group);
+  for (const g of groups) {
+    const s = Math.min(clipLen, Math.max(0, g[0].start - start + off));
+    const e = Math.min(clipLen, Math.max(0, g[g.length - 1].end - start + off));
+    chunks.push({ s, e: Math.max(e, s), words: g });
+  }
+  // Pop shows one word at a time exactly when spoken; merging would
+  // destroy the style, so it keeps its brief words by design.
+  if (chunkSize <= 1) return chunks;
+  const MAX_MERGED_WORDS = 8;
+  const merged: CaptionChunk[] = [];
+  for (const c of chunks) {
+    const last = merged[merged.length - 1];
+    if (
+      last &&
+      last.words.length + c.words.length <= MAX_MERGED_WORDS &&
+      c.s - last.e < 0.5 &&
+      last.e - last.s < MIN_CHUNK_SECONDS
+    ) {
+      last.words.push(...c.words);
+      last.e = c.e;
+    } else {
+      merged.push({ ...c, words: [...c.words] });
+    }
+  }
+  return merged;
+}
+
 function assTime(sec: number): string {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
@@ -54,32 +211,31 @@ function escapeAss(text: string): string {
 /**
  * Build an .ass subtitle file from Whisper words inside [start, end].
  *
- * Styles:
- * - "classic": whole-line captions, bottom-centre, raised so the text sits
- *   on the safe-zone bottom edge (MarginV = 1280 - 896 = 384), clear of the
- *   bottom UI bar on every platform.
- * - "highlight" (default, TikTok style): word-by-word karaoke — the word
- *   being spoken turns yellow while the rest stays white — centred in the
- *   middle band (Alignment 5), so it never collides with the right rail
- *   or the bottom bar. Chunks of up to 4 words at a time.
+ * Captions sit in the LOWER-MIDDLE band (see LOWER_MIDDLE_MARGIN_V):
+ * below the speaker's face, clear of the right rail and the bottom UI
+ * bar on every platform. The old dead-centre position covered faces.
+ *
+ * - Non-speech segments (Whisper markers like "[MUSIC PLAYING]") are
+ *   dropped: music must never become a caption.
+ * - Short adjacent lines are merged, so a line never changes faster than
+ *   ~0.8 s during continuous speech. An isolated rapid burst still shows
+ *   briefly, because the words really are that fast.
+ * - `captionOffsetMs` shifts every caption time (negative = earlier):
+ *   a one-time calibration when captions feel systematically late or
+ *   early. Whisper word timestamps still jitter per word; the offset
+ *   only corrects a constant bias.
  */
 export function buildAss(
   transcript: Transcript,
   start: number,
   end: number,
   outPath: string,
-  fontSize = 44,
+  fontSize?: number,
   captionStyle: CaptionStyle = "highlight",
+  captionOffsetMs = 0,
 ): string {
-  const isHighlight = captionStyle === "highlight";
-  // Alignment: 2 = bottom-centre (classic), 5 = middle-centre (highlight).
-  // MarginV for classic lifts the text to the safe-zone bottom edge.
-  const alignment = isHighlight ? 5 : 2;
-  const marginV = isHighlight ? 0 : SAFE_ZONE.height - SAFE_BOTTOM_Y; // 384
-  // Karaoke: words start white (SecondaryColour) and turn yellow
-  // (PrimaryColour) as they are spoken.
-  const primary = isHighlight ? "&H0000FFFF" : "&H00FFFFFF";
-  const secondary = isHighlight ? "&H00FFFFFF" : "&H000000FF";
+  const preset = CAPTION_PRESETS[captionStyle] ?? CAPTION_PRESETS.highlight;
+  const size = fontSize ?? preset.fontSize;
   const lines: string[] = [
     "[Script Info]",
     "ScriptType: v4.00+",
@@ -88,51 +244,27 @@ export function buildAss(
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Default,DejaVu Sans,${fontSize},${primary},${secondary},&H80000000,&H80000000,1,0,0,0,100,100,0,0,1,2,0,${alignment},${SAFE_MARGIN_X},${SAFE_MARGIN_X},${marginV},1`,
+    `Style: Default,DejaVu Sans,${size},${preset.primary},${preset.secondary},&H80000000,&H80000000,${preset.bold ? 1 : 0},0,0,0,100,100,0,0,1,${preset.outline},0,${preset.alignment},${SAFE_MARGIN_X},${SAFE_MARGIN_X},${preset.marginV},1`,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
   ];
 
-  // Group words into caption chunks of up to 6 words, timed to the clip.
-  const words: Array<{ word: string; start: number; end: number }> = [];
-  for (const seg of transcript.segments) {
-    for (const w of seg.words) {
-      if (w.end > start && w.start < end) words.push(w);
-    }
-  }
-  if (words.length === 0) {
-    // No word timings: fall back to segment-level captions.
-    for (const seg of transcript.segments) {
-      if (seg.end <= start || seg.start >= end) continue;
-      const s = Math.max(0, seg.start - start);
-      const e = Math.min(end - start, seg.end - start);
-      lines.push(`Dialogue: 0,${assTime(s)},${assTime(e)},Default,,0,0,0,,${escapeAss(seg.text)}`);
-    }
-  } else if (isHighlight) {
-    // Word-by-word highlight: each word gets a karaoke tag with its
-    // duration in centiseconds; the line spans the whole chunk.
-    const CHUNK = 4;
-    for (let i = 0; i < words.length; i += CHUNK) {
-      const chunk = words.slice(i, i + CHUNK);
-      const s = Math.max(0, chunk[0].start - start);
-      const e = Math.min(end - start, chunk[chunk.length - 1].end - start);
-      const text = chunk
+  for (const chunk of collectChunks(transcript, start, end, preset.chunk, captionOffsetMs)) {
+    if (preset.karaoke) {
+      // Word-by-word highlight: each word gets a karaoke tag with its
+      // duration in centiseconds; the line spans the whole chunk.
+      // Words are escaped individually; the {\k} tags must NOT be escaped.
+      const text = chunk.words
         .map((w) => {
           const cs = Math.max(1, Math.round((w.end - w.start) * 100));
           return `{\\k${cs}}${escapeAss(w.word.trim())}`;
         })
         .join(" ");
-      lines.push(`Dialogue: 0,${assTime(s)},${assTime(e)},Default,,0,0,0,,${text}`);
-    }
-  } else {
-    const CHUNK = 6;
-    for (let i = 0; i < words.length; i += CHUNK) {
-      const chunk = words.slice(i, i + CHUNK);
-      const s = Math.max(0, chunk[0].start - start);
-      const e = Math.min(end - start, chunk[chunk.length - 1].end - start);
-      const text = chunk.map((w) => w.word.trim()).join(" ");
-      lines.push(`Dialogue: 0,${assTime(s)},${assTime(e)},Default,,0,0,0,,${escapeAss(text)}`);
+      lines.push(`Dialogue: 0,${assTime(chunk.s)},${assTime(chunk.e)},Default,,0,0,0,,${text}`);
+    } else {
+      const text = chunk.words.map((w) => w.word.trim()).join(" ");
+      lines.push(`Dialogue: 0,${assTime(chunk.s)},${assTime(chunk.e)},Default,,0,0,0,,${escapeAss(text)}`);
     }
   }
 
@@ -153,40 +285,24 @@ function srtTime(sec: number): string {
  * Build a separate .srt subtitle file for one clip (same timings as the
  * burned-in captions), so the user can edit the captions in CapCut or any
  * other editor instead of being locked into the burned-in text.
+ * Uses the same chunking, non-speech filter, offset and minimum display
+ * time as the burned-in captions.
  */
 export function buildSrt(
   transcript: Transcript,
   start: number,
   end: number,
   outPath: string,
+  captionStyle: CaptionStyle = "highlight",
+  captionOffsetMs = 0,
 ): string {
-  const cues: Array<{ s: number; e: number; text: string }> = [];
-  const words: Array<{ word: string; start: number; end: number }> = [];
-  for (const seg of transcript.segments) {
-    for (const w of seg.words) {
-      if (w.end > start && w.start < end) words.push(w);
-    }
-  }
-  if (words.length === 0) {
-    for (const seg of transcript.segments) {
-      if (seg.end <= start || seg.start >= end) continue;
-      cues.push({
-        s: Math.max(0, seg.start - start),
-        e: Math.min(end - start, seg.end - start),
-        text: seg.text,
-      });
-    }
-  } else {
-    const CHUNK = 6;
-    for (let i = 0; i < words.length; i += CHUNK) {
-      const chunk = words.slice(i, i + CHUNK);
-      cues.push({
-        s: Math.max(0, chunk[0].start - start),
-        e: Math.min(end - start, chunk[chunk.length - 1].end - start),
-        text: chunk.map((w) => w.word.trim()).join(" "),
-      });
-    }
-  }
+  const preset = CAPTION_PRESETS[captionStyle] ?? CAPTION_PRESETS.highlight;
+  const cues = collectChunks(transcript, start, end, preset.chunk, captionOffsetMs)
+    .map((c) => ({
+      s: c.s,
+      e: c.e,
+      text: c.words.map((w) => w.word.trim()).join(" "),
+    }));
   const body = cues
     .map((c, i) => `${i + 1}\n${srtTime(c.s)} --> ${srtTime(c.e)}\n${c.text}\n`)
     .join("\n");
@@ -287,8 +403,10 @@ export interface ClipBuildOptions {
   clipPrefix: string;
   /** Caption font size in px (default 44). The agent chat can change this. */
   captionSize?: number;
-  /** Caption style: "highlight" (word-by-word, TikTok style) or "classic". */
+  /** Caption style: a preset id (see CAPTION_PRESETS). */
   captionStyle?: CaptionStyle;
+  /** Caption timing shift in milliseconds (-500 to 500, default 0). */
+  captionOffsetMs?: number;
   /** Optional title override (used by the agent chat "change title" command). */
   titleOverride?: string;
 }
@@ -309,11 +427,12 @@ export async function buildClip(
 
   const hasWords = opts.transcript.segments.length > 0;
   const style = opts.captionStyle ?? "highlight";
+  const offsetMs = opts.captionOffsetMs ?? 0;
   const assPath = hasWords
-    ? buildAss(opts.transcript, moment.start, moment.end, assFile, opts.captionSize ?? 44, style)
+    ? buildAss(opts.transcript, moment.start, moment.end, assFile, opts.captionSize, style, offsetMs)
     : null;
   // Separate .srt subtitle file, same timings as the burned-in captions.
-  if (hasWords) buildSrt(opts.transcript, moment.start, moment.end, srtFile);
+  if (hasWords) buildSrt(opts.transcript, moment.start, moment.end, srtFile, style, offsetMs);
 
   await cutClip(opts.sourceFile, moment.start, duration, assPath, videoFile);
 

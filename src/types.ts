@@ -20,7 +20,7 @@ export type ClipMode = "auto" | "30" | "60" | "mixed";
 /** Caption style: "highlight" = word-by-word highlight (popular TikTok
  * style, current word highlighted as it is spoken); "classic" = whole-line
  * captions at the bottom. Both stay inside the universal safe zone. */
-export type CaptionStyle = "highlight" | "classic";
+export type CaptionStyle = "highlight" | "classic" | "pop" | "neon" | "minimal";
 
 export type ContentLanguage = "en" | "id";
 export type ProgramLanguage = "en" | "id";
@@ -39,6 +39,8 @@ export interface LumiaConfig {
   parallelJobs: number;
   /** Caption style for clips (default "highlight", the TikTok style). */
   captionStyle: CaptionStyle;
+  /** Caption timing shift in milliseconds (-500 to 500, default 0). */
+  captionOffsetMs: number;
 }
 
 export interface TranscriptWord {

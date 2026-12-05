@@ -15,7 +15,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import { basename, join, resolve } from "node:path";
 import { pickMoments, uniformSplit } from "./analyze.js";
 import { buildClip, makeThumbnail } from "./clip.js";
-import { platformById } from "./config.js";
+import { loadConfig, platformById } from "./config.js";
 import { resolveInput } from "./download.js";
 import { transcribe } from "./transcribe.js";
 import type {
@@ -43,6 +43,8 @@ export interface PipelineOptions {
   parallelJobs?: number;
   /** Caption style for the clips (default "highlight"). */
   captionStyle?: CaptionStyle;
+  /** Caption timing shift in milliseconds (-500 to 500, default 0). */
+  captionOffsetMs?: number;
   /** Resume an interrupted run in this directory instead of starting fresh. */
   resumeDir?: string;
   onProgress?: (stage: string, done: number, total: number) => void;
@@ -455,6 +457,7 @@ async function finishPipeline(
       workDir: runDir,
       clipPrefix: "clip",
       captionStyle: opts.captionStyle ?? state.captionStyle ?? "highlight",
+      captionOffsetMs: opts.captionOffsetMs ?? 0,
     });
     done.set(asset.index, asset);
     const cs = state.clipStatus.find((s) => s.index === asset.index);
@@ -589,8 +592,10 @@ export interface RebuildChanges {
   length?: number;
   /** New caption font size. */
   captionSize?: number;
-  /** New caption style ("highlight" or "classic"). */
+  /** New caption style (a preset id). */
   captionStyle?: CaptionStyle;
+  /** Caption timing shift in milliseconds (-500 to 500). */
+  captionOffsetMs?: number;
   /** Switch the chosen thumbnail: 1 (middle frame) or 2 (early frame). */
   thumbnailChoice?: 1 | 2;
   /** New title (also regenerates the thumbnail). */
@@ -652,6 +657,7 @@ export async function rebuildClip(
     clipPrefix: "clip",
     captionSize: changes.captionSize ?? clip.captionSize,
     captionStyle: changes.captionStyle ?? clip.captionStyle ?? result.captionStyle ?? "highlight",
+    captionOffsetMs: changes.captionOffsetMs ?? loadConfig().captionOffsetMs ?? 0,
     titleOverride: changes.title,
   });
   // Keep the original score unless the moment changed.

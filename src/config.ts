@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LumiaConfig, PlatformId, PlatformPreset } from "./types.js";
 
-export const VERSION = "0.1.7";
+export const VERSION = "0.1.8";
 
 /** Where finished clips live, by platform. The setup script creates this
  *  folder during install; the user can change it in Settings.
@@ -90,6 +90,7 @@ export function defaultConfig(): LumiaConfig {
     interface: "cli",
     parallelJobs: 1,
     captionStyle: "highlight",
+    captionOffsetMs: 0,
   };
 }
 
