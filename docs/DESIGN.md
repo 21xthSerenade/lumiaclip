@@ -57,6 +57,41 @@
 - **Status colours:** keep them muted and few (success / warning / error),
   never loud.
 
+## Themes — dark mode AND light mode (required)
+
+Arief decided 2026-12-05: the v0.2.0 GUI **must have BOTH dark mode and
+light mode**, not dark only.
+
+- **Default theme: dark** (the palette above). The console-first look is the
+  product's identity.
+- **Light mode** is a full second theme, not a dimmed dark mode. Suggested
+  palette (to be tuned when building, keep the same single-accent rule):
+  - Background: near-white `#F7F8FA`; panels pure white `#FFFFFF` with a
+    soft border (`#E3E6EA`) instead of a glow, so columns still read as
+    separate surfaces.
+  - Text: near-black `#16181D` for primary text, mid grey `#5B6470` for
+    secondary text (timestamps, metadata, hints).
+  - Accent: the same teal, darkened for contrast on light backgrounds —
+    `#2E7D9A` for text/icons/links on light surfaces, `#64BACE` kept for
+    filled buttons (white text on top). Never use the light teal as text on
+    white; it fails contrast.
+  - Status colours: same muted set, darkened one step for light surfaces.
+- **Theme toggle (required):** a visible toggle in the UI (top bar, next to
+  the settings) that switches dark/light instantly, with no reload and no
+  loss of state (job, clips, chat history stay as they are). The choice
+  persists between sessions (localStorage or the app settings file) and
+  defaults to dark on first run.
+- **Every surface must work in both themes.** No hard-coded dark-only
+  colours anywhere: panel backgrounds, code/log text, the terminal strip,
+  the clip list, the preview area, focus rings, and the chat bubbles all
+  have a light-mode value. If a colour only has one theme value, the theme
+  is incomplete.
+- **Respect the OS preference on first run** (`prefers-color-scheme`) as a
+  hint, but the in-app toggle always wins after the user picks once.
+- **Keep the video preview readable in both themes:** the preview area
+  stays black (video letterbox) in light mode too — only the surrounding
+  chrome lightens.
+
 ## How it maps to LumiaClip
 
 | Console concept      | LumiaClip web UI (v0.2.0)                          |
