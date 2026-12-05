@@ -13,7 +13,7 @@ import { stdin as input, stdout as output } from "node:process";
 import { handleChatMessage } from "./chat.js";
 import { PLATFORMS, VERSION, loadConfig, platformById, repoRoot, saveConfig } from "./config.js";
 import { t } from "./i18n.js";
-import { exportAll, finalizeRun, printProgress, runPipeline, runQueue } from "./pipeline.js";
+import { exportAll, finalizeRun, findResumableRun, listProjects, printProgress, runPipeline, runQueue } from "./pipeline.js";
 import { openInPlayer, renderFramePreview } from "./preview.js";
 import { resultsScreen } from "./results.js";
 import type { CaptionStyle, ClipMode, ContentLanguage, LumiaConfig, PlatformId, ProgramLanguage, RunResult } from "./types.js";
@@ -84,18 +84,22 @@ function printResults(result: RunResult, cfg: LumiaConfig): void {
 }
 
 function latestResult(cfg: LumiaConfig): RunResult | null {
-  const dir = cfg.outputDir;
-  if (!existsSync(dir)) return null;
-  const runs = readdirSync(dir)
-    .filter((d) => d.startsWith("run-") && existsSync(join(dir, d, "result.json")))
-    .sort()
-    .reverse();
-  if (runs.length === 0) return null;
-  try {
-    return JSON.parse(readFileSync(join(dir, runs[0], "result.json"), "utf-8")) as RunResult;
-  } catch {
-    return null;
-  }
+  const projects = listProjects(cfg.outputDir);
+  return projects.length > 0 ? projects[0].result : null;
+}
+
+/** Let the user pick a project from the list (newest first). */
+async function pickProject(rl: RL, cfg: LumiaConfig): Promise<RunResult | null> {
+  const projects = listProjects(cfg.outputDir);
+  if (projects.length === 0) return null;
+  if (projects.length === 1) return projects[0].result;
+  console.log(`\n${panel(t(cfg.programLanguage, "menuResults"), projects.slice(0, 10).map((p, i) =>
+    `  ${i + 1}. ${p.result.clips[0]?.title ?? p.result.source} (${p.result.clips.length} clips, ${p.result.platform}, ${p.result.createdAt.slice(0, 10)})`,
+  ))}`);
+  const raw = await ask(rl, `${t(cfg.programLanguage, "promptChoice")} [1-${Math.min(10, projects.length)}]: `);
+  const n = parseInt(raw, 10);
+  if (!Number.isFinite(n) || n < 1 || n > Math.min(10, projects.length)) return null;
+  return projects[n - 1].result;
 }
 
 type RL = ReturnType<typeof createInterface>;
@@ -215,6 +219,16 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<"menu" | "again"> {
     statuses[i] = "running";
     printQueue(sources, statuses, lang);
     try {
+      // Resume: an interrupted job for this same input picks up where it
+      // stopped instead of starting over.
+      let resumeDir: string | undefined;
+      const resumable = findResumableRun(cfg.outputDir, sources[i]);
+      if (resumable) {
+        const doneCount = resumable.state.clipStatus.filter((c) => c.status === "done").length;
+        const total = resumable.state.clipStatus.length;
+        const answer = await ask(rl, `\nInterrupted job found for ${sources[i]} (${doneCount}/${total} clips done). Resume it? [Y/n]: `);
+        if (answer.toLowerCase() !== "n") resumeDir = resumable.dir;
+      }
       const run = await runPipeline({
         input: sources[i],
         platform,
@@ -225,6 +239,7 @@ async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<"menu" | "again"> {
         autoMaxClips: cfg.autoMaxClips,
         parallelJobs: cfg.parallelJobs,
         captionStyle: cfg.captionStyle ?? "highlight",
+        resumeDir,
         onProgress: (stage, done, total) => printProgress(stage, done, total),
       });
       statuses[i] = "done";
@@ -398,7 +413,7 @@ export async function interactive(): Promise<void> {
         break;
       }
       case 2: {
-        const last = latestResult(cfg);
+        const last = await pickProject(rl, cfg);
         if (!last) console.log(`\n${t(lang, "noResults")}`);
         else {
           printResults(last, cfg);

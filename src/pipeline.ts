@@ -2,9 +2,17 @@
 // Clips are built into a staging area first; the preview step (CLI) confirms
 // them, and finalizeRun() exports only the confirmed ones.
 // Also exposes rebuildClip() for the agent chat and runQueue() for batch jobs.
+//
+// RESUME: job state is persisted to <runDir>/job-state.json after every
+// stage and every clip, so an interrupted render (crash, restart, closed
+// terminal) can resume from the failed clip instead of starting over.
+// PROJECT FOLDERS: when a run finishes, its folder is renamed from
+// run-<timestamp> to a slug built from the project's clip titles, and a
+// project.json is written so the project can be reopened later to change
+// settings and re-export without re-processing from scratch.
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { pickMoments, uniformSplit } from "./analyze.js";
 import { buildClip, makeThumbnail } from "./clip.js";
 import { platformById } from "./config.js";
@@ -12,6 +20,7 @@ import { resolveInput } from "./download.js";
 import { transcribe } from "./transcribe.js";
 import type {
   CaptionStyle,
+  ClipAsset,
   ClipMode,
   ContentLanguage,
   Moment,
@@ -34,6 +43,8 @@ export interface PipelineOptions {
   parallelJobs?: number;
   /** Caption style for the clips (default "highlight"). */
   captionStyle?: CaptionStyle;
+  /** Resume an interrupted run in this directory instead of starting fresh. */
+  resumeDir?: string;
   onProgress?: (stage: string, done: number, total: number) => void;
 }
 
@@ -66,33 +77,262 @@ export function loadTranscript(runDir: string): Transcript | null {
   }
 }
 
+/** Persisted job state: written after every stage and every clip, so a
+ * run interrupted mid-render can resume instead of starting over. */
+export interface JobState {
+  version: 1;
+  runId: string;
+  /** Input exactly as the user typed it. */
+  input: string;
+  source: string;
+  sourceType: "file" | "url";
+  /** Local video file on disk (input itself, or the downloaded file). */
+  localFile: string;
+  platform: PlatformId;
+  mode: ClipMode;
+  length?: number;
+  contentLanguage: ContentLanguage;
+  captionStyle: CaptionStyle;
+  duration: number;
+  transcriptFromWhisper: boolean;
+  moments: Moment[];
+  clipStatus: Array<{ index: number; status: "pending" | "done" | "failed"; file: string }>;
+  stage: "download" | "transcribe" | "analyse" | "clip" | "complete" | "failed";
+  updatedAt: string;
+}
+
+export function jobStatePath(runDir: string): string {
+  return join(runDir, "job-state.json");
+}
+
+export function saveJobState(state: JobState, runDir: string): void {
+  state.updatedAt = new Date().toISOString();
+  writeFileSync(jobStatePath(runDir), JSON.stringify(state, null, 2), "utf-8");
+}
+
+export function loadJobState(runDir: string): JobState | null {
+  const p = jobStatePath(runDir);
+  if (!existsSync(p)) return null;
+  try {
+    return JSON.parse(readFileSync(p, "utf-8")) as JobState;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Find an interrupted run for the same input (crash, restart, closed
+ * terminal). Returns the project/run directory and its state, or null.
+ */
+export function findResumableRun(outputDir: string, input: string): { dir: string; state: JobState } | null {
+  if (!existsSync(outputDir)) return null;
+  const absInput = resolve(input);
+  for (const d of readdirSync(outputDir)) {
+    const dir = join(outputDir, d);
+    const state = loadJobState(dir);
+    if (!state || state.stage === "complete") continue;
+    if (state.input === input || state.localFile === absInput || state.source === input) {
+      return { dir, state };
+    }
+  }
+  return null;
+}
+
+/** A project: one folder per video job, with its result + project file. */
+export interface ProjectFile {
+  /** Folder slug, built from the project's clip titles. */
+  name: string;
+  /** First clip title (human-readable project name). */
+  title: string;
+  runId: string;
+  input: string;
+  source: string;
+  platform: PlatformId;
+  mode: ClipMode;
+  length?: number;
+  contentLanguage: ContentLanguage;
+  captionStyle: CaptionStyle;
+  createdAt: string;
+  clipCount: number;
+  transcriptFile: "transcript.json";
+  momentsFile: "moments.json";
+}
+
+function slugify(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "") || "clips";
+}
+
+/** Project folder name: a summary of the project's clip titles. */
+export function projectSlugFor(clips: Array<{ title: string }>): string {
+  const summary = clips.map((c) => c.title).join(" ");
+  return slugify(summary);
+}
+
+/** List all projects (any folder with a result.json), newest first. */
+export function listProjects(outputDir: string): Array<{ dir: string; result: RunResult }> {
+  if (!existsSync(outputDir)) return [];
+  const out: Array<{ dir: string; result: RunResult }> = [];
+  for (const d of readdirSync(outputDir)) {
+    const dir = join(outputDir, d);
+    const p = join(dir, "result.json");
+    if (!existsSync(p)) continue;
+    try {
+      out.push({ dir, result: JSON.parse(readFileSync(p, "utf-8")) as RunResult });
+    } catch {
+      // Skip unreadable results.
+    }
+  }
+  out.sort((a, b) => (a.result.createdAt < b.result.createdAt ? 1 : -1));
+  return out;
+}
+
+/**
+ * Rename a finished run folder from run-<timestamp> to its project folder
+ * (slug from the clip titles) and write project.json. Rewrites the absolute
+ * paths inside result.json and job-state.json to the new location.
+ * Returns the new directory.
+ */
+export function nameProjectFolder(result: RunResult, state: JobState | null): string {
+  const oldDir = result.outputDir;
+  if (!basename(oldDir).startsWith("run-")) return oldDir; // already named
+  const slug = projectSlugFor(result.clips);
+  const parent = join(oldDir, "..");
+  let newDir = join(parent, slug);
+  let n = 2;
+  while (existsSync(newDir)) {
+    newDir = join(parent, `${slug}-${n}`);
+    n++;
+  }
+  renameSync(oldDir, newDir);
+  const rewrite = (p: string) => (p.startsWith(oldDir) ? join(newDir, p.slice(oldDir.length + 1)) : p);
+  result.outputDir = newDir;
+  result.localFile = rewrite(result.localFile);
+  result.projectName = basename(newDir);
+  for (const clip of result.clips) {
+    clip.file = rewrite(clip.file);
+    clip.thumbnail = rewrite(clip.thumbnail);
+    clip.captionFile = rewrite(clip.captionFile);
+  }
+  saveResult(result);
+  if (state) {
+    state.localFile = rewrite(state.localFile);
+    for (const cs of state.clipStatus) cs.file = rewrite(cs.file);
+    saveJobState(state, newDir);
+  }
+  const project: ProjectFile = {
+    name: basename(newDir),
+    title: result.clips[0]?.title ?? result.source,
+    runId: result.runId,
+    input: state?.input ?? result.source,
+    source: result.source,
+    platform: result.platform,
+    mode: result.mode,
+    length: state?.length,
+    contentLanguage: result.language as ContentLanguage,
+    captionStyle: result.captionStyle,
+    createdAt: result.createdAt,
+    clipCount: result.clips.length,
+    transcriptFile: "transcript.json",
+    momentsFile: "moments.json",
+  };
+  writeFileSync(join(newDir, "project.json"), JSON.stringify(project, null, 2), "utf-8");
+  return newDir;
+}
+
 export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
   const platform = platformById(opts.platform);
+  const progress = opts.onProgress ?? (() => {});
+
+  // Resume path: an interrupted run for the same input.
+  if (opts.resumeDir) {
+    const state = loadJobState(opts.resumeDir);
+    if (!state) throw new Error(`No resumable job state in ${opts.resumeDir}. Start a fresh job instead.`);
+    return resumePipeline(opts, opts.resumeDir, state, platform, progress);
+  }
+
   const id = runId();
   const runDir = join(opts.outputDir, `run-${id}`);
   mkdirSync(runDir, { recursive: true });
   const warnings: string[] = [];
-  const progress = opts.onProgress ?? (() => {});
+  const state: JobState = {
+    version: 1,
+    runId: id,
+    input: opts.input,
+    source: opts.input,
+    sourceType: "file",
+    localFile: "",
+    platform: platform.id,
+    mode: opts.mode,
+    length: opts.length,
+    contentLanguage: opts.contentLanguage,
+    captionStyle: opts.captionStyle ?? "highlight",
+    duration: 0,
+    transcriptFromWhisper: false,
+    moments: [],
+    clipStatus: [],
+    stage: "download",
+    updatedAt: "",
+  };
+  saveJobState(state, runDir);
 
-  // 1. Resolve input (file or download).
-  progress("download", 0, 5);
-  const resolved = await resolveInput(opts.input, runDir);
-  progress("download", 1, 5);
+  try {
+    // 1. Resolve input (file or download).
+    progress("download", 0, 5);
+    const resolved = await resolveInput(opts.input, runDir);
+    state.source = resolved.source;
+    state.sourceType = resolved.sourceType;
+    state.localFile = resolved.file;
+    state.stage = "transcribe";
+    saveJobState(state, runDir);
+    progress("download", 1, 5);
 
-  // 2. Probe duration.
-  const duration = await probeDuration(resolved.file);
+    // 2. Probe duration.
+    const duration = await probeDuration(resolved.file);
+    state.duration = duration;
+    saveJobState(state, runDir);
 
-  // 3. Transcribe (with fallback).
-  progress("transcribe", 1, 5);
-  const { transcript, fallbackReason } = await transcribe(resolved.file, runDir, {
-    language: opts.contentLanguage,
-    model: "tiny",
-  });
-  transcript.duration = duration;
-  if (fallbackReason) warnings.push(fallbackReason);
-  progress("transcribe", 2, 5);
+    // 3. Transcribe (with fallback).
+    progress("transcribe", 1, 5);
+    const { transcript, fallbackReason } = await transcribe(resolved.file, runDir, {
+      language: opts.contentLanguage,
+      model: "tiny",
+    });
+    transcript.duration = duration;
+    if (fallbackReason) warnings.push(fallbackReason);
+    state.transcriptFromWhisper = transcript.fromWhisper;
+    state.stage = "analyse";
+    saveJobState(state, runDir);
+    progress("transcribe", 2, 5);
 
-  // 4. Pick moments.
+    // 4. Pick moments.
+    const moments = pickMomentsFor(opts, platform, transcript, duration, warnings);
+    state.moments = moments;
+    writeFileSync(join(runDir, "moments.json"), JSON.stringify(moments, null, 2), "utf-8");
+    state.clipStatus = moments.map((_, i) => ({
+      index: i + 1,
+      status: "pending" as const,
+      file: join(runDir, `clip-${String(i + 1).padStart(2, "0")}.mp4`),
+    }));
+    state.stage = "clip";
+    saveJobState(state, runDir);
+    progress("analyse", 3, 5);
+
+    return await finishPipeline(opts, platform, runDir, state, resolved, duration, transcript, moments, warnings, progress);
+  } catch (e) {
+    state.stage = "failed";
+    saveJobState(state, runDir);
+    throw e;
+  }
+}
+
+/** Shared moment picking (fresh runs; resume reuses the saved moments). */
+function pickMomentsFor(
+  opts: PipelineOptions,
+  platform: ReturnType<typeof platformById>,
+  transcript: Transcript,
+  duration: number,
+  warnings: string[],
+): Moment[] {
   const targetLength = opts.mode === "mixed"
     ? platform.defaultLength
     : opts.mode === "auto"
@@ -120,34 +360,42 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
     const len = opts.mode === "30" ? 30 : 60;
     moments = uniformSplit(duration, len);
   }
-  progress("analyse", 3, 5);
+  return moments;
+}
 
-  // 5. Build clips (staged, not yet exported). Clips are built in parallel
-  // up to `parallelJobs` at a time; each ffmpeg render is CPU-heavy, so
-  // raising this needs a stronger machine (see the Settings warning).
-  const jobs = Math.max(1, Math.min(8, opts.parallelJobs ?? 1));
-  const clips: Awaited<ReturnType<typeof buildClip>>[] = new Array(moments.length);
-  let built = 0;
-  const buildOne = async (i: number): Promise<void> => {
-    clips[i] = await buildClip(moments[i], i, {
-      sourceFile: resolved.file,
-      transcript,
-      language: opts.contentLanguage,
-      platform: platform.id,
-      workDir: runDir,
-      clipPrefix: "clip",
-      captionStyle: opts.captionStyle ?? "highlight",
-    });
-    built++;
-    progress("clip", 3 + (built / moments.length) * 2, 5);
-  };
-  for (let start = 0; start < moments.length; start += jobs) {
-    await Promise.all(moments.slice(start, start + jobs).map((_, k) => buildOne(start + k)));
+/**
+ * Build the clips for a run (fresh or resumed), skipping clips that are
+ * already done on disk, then mark the job complete and name the project
+ * folder from the clip titles.
+ */
+async function finishPipeline(
+  opts: PipelineOptions,
+  platform: ReturnType<typeof platformById>,
+  runDir: string,
+  state: JobState,
+  resolved: { file: string; source: string; sourceType: "file" | "url" },
+  duration: number,
+  transcript: Transcript,
+  moments: Moment[],
+  warnings: string[],
+  progress: (stage: string, done: number, total: number) => void,
+): Promise<RunResult> {
+  // Seed the done set from a previous partial result (resume).
+  const done = new Map<number, ClipAsset>();
+  const partialPath = resultPath(runDir);
+  if (existsSync(partialPath)) {
+    try {
+      const partial = JSON.parse(readFileSync(partialPath, "utf-8")) as RunResult;
+      for (const c of partial.clips ?? []) {
+        if (c && existsSync(c.file)) done.set(c.index, c);
+      }
+    } catch {
+      // Corrupt partial result: rebuild everything.
+    }
   }
-  progress("clip", 5, 5);
 
   const result: RunResult = {
-    runId: id,
+    runId: state.runId,
     source: resolved.source,
     sourceType: resolved.sourceType,
     localFile: resolved.file,
@@ -156,14 +404,129 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
     duration,
     language: transcript.language,
     transcriptFromWhisper: transcript.fromWhisper,
-    clips,
+    clips: [],
     outputDir: runDir,
     warnings,
     createdAt: new Date().toISOString(),
-    captionStyle: opts.captionStyle ?? "highlight",
+    captionStyle: state.captionStyle,
+    status: "incomplete",
   };
+  const savePartial = () => {
+    result.clips = [...done.values()].sort((a, b) => a.index - b.index);
+    saveResult(result);
+  };
+
+  // 5. Build clips (staged, not yet exported). Clips are built in parallel
+  // up to `parallelJobs` at a time; each ffmpeg render is CPU-heavy, so
+  // raising this needs a stronger machine (see the Settings warning).
+  // Already-done clips are skipped: this is what makes resume work.
+  const jobs = Math.max(1, Math.min(8, opts.parallelJobs ?? 1));
+  let built = done.size;
+  const buildOne = async (i: number): Promise<void> => {
+    if (done.has(i + 1)) {
+      progress("clip", 3 + (built / moments.length) * 2, 5);
+      return; // resume: clip already rendered, keep it
+    }
+    const asset = await buildClip(moments[i], i, {
+      sourceFile: resolved.file,
+      transcript,
+      language: opts.contentLanguage,
+      platform: platform.id,
+      workDir: runDir,
+      clipPrefix: "clip",
+      captionStyle: opts.captionStyle ?? state.captionStyle ?? "highlight",
+    });
+    done.set(asset.index, asset);
+    const cs = state.clipStatus.find((s) => s.index === asset.index);
+    if (cs) {
+      cs.status = "done";
+      cs.file = asset.file;
+    }
+    built++;
+    saveJobState(state, runDir);
+    savePartial();
+    progress("clip", 3 + (built / moments.length) * 2, 5);
+  };
+  try {
+    for (let start = 0; start < moments.length; start += jobs) {
+      await Promise.all(moments.slice(start, start + jobs).map((_, k) => buildOne(start + k)));
+    }
+  } catch (e) {
+    state.stage = "failed";
+    saveJobState(state, runDir);
+    savePartial();
+    throw e;
+  }
+  progress("clip", 5, 5);
+
+  result.clips = [...done.values()].sort((a, b) => a.index - b.index);
+  result.status = "complete";
+  state.stage = "complete";
+  saveJobState(state, runDir);
   saveResult(result);
+
+  // 6. Name the project folder from the clip titles.
+  nameProjectFolder(result, state);
   return result;
+}
+
+/**
+ * Resume an interrupted run: reuse the downloaded file, the transcript and
+ * the moments from disk; rebuild only the clips that are missing or failed.
+ */
+async function resumePipeline(
+  opts: PipelineOptions,
+  runDir: string,
+  state: JobState,
+  platform: ReturnType<typeof platformById>,
+  progress: (stage: string, done: number, total: number) => void,
+): Promise<RunResult> {
+  const warnings: string[] = [];
+  if (!existsSync(state.localFile)) {
+    throw new Error(
+      `Cannot resume: the source video is gone (${state.localFile}). Put the file back in place, or start a fresh job.`,
+    );
+  }
+  const resolved = { file: state.localFile, source: state.source, sourceType: state.sourceType };
+  const duration = state.duration;
+  let transcript = loadTranscript(runDir);
+  if (!transcript) {
+    // Transcript lost: re-transcribe (the expensive part is still skipped
+    // for clips that are already rendered).
+    progress("transcribe", 1, 5);
+    const { transcript: t, fallbackReason } = await transcribe(resolved.file, runDir, {
+      language: state.contentLanguage,
+      model: "tiny",
+    });
+    transcript = t;
+    transcript.duration = duration;
+    if (fallbackReason) warnings.push(fallbackReason);
+    state.transcriptFromWhisper = transcript.fromWhisper;
+    saveJobState(state, runDir);
+  }
+  transcript.duration = duration;
+  let moments = state.moments;
+  if (moments.length === 0) {
+    moments = pickMomentsFor(
+      { ...opts, mode: state.mode, length: state.length, autoMaxClips: Math.max(opts.autoMaxClips, 5) },
+      platform,
+      transcript,
+      duration,
+      warnings,
+    );
+    state.moments = moments;
+    state.clipStatus = moments.map((_, i) => ({
+      index: i + 1,
+      status: "pending" as const,
+      file: join(runDir, `clip-${String(i + 1).padStart(2, "0")}.mp4`),
+    }));
+    writeFileSync(join(runDir, "moments.json"), JSON.stringify(moments, null, 2), "utf-8");
+    saveJobState(state, runDir);
+  }
+  state.stage = "clip";
+  saveJobState(state, runDir);
+  const merged: PipelineOptions = { ...opts, captionStyle: opts.captionStyle ?? state.captionStyle };
+  return finishPipeline(merged, platform, runDir, state, resolved, duration, transcript, moments, warnings, progress);
 }
 
 /**
@@ -255,7 +618,8 @@ export async function rebuildClip(
 }
 
 /** Run several inputs one after another (queue / batch). Reports queue
- * progress (video i of n, with percentage) through onProgress. */
+ * progress (video i of n, with percentage) through onProgress. An input
+ * with an interrupted run is resumed automatically instead of restarted. */
 export async function runQueue(
   inputs: string[],
   opts: Omit<PipelineOptions, "input">,
@@ -263,7 +627,11 @@ export async function runQueue(
   const results: RunResult[] = [];
   for (let i = 0; i < inputs.length; i++) {
     opts.onProgress?.("queue", i, inputs.length);
-    results.push(await runPipeline({ ...opts, input: inputs[i] }));
+    const resumable = findResumableRun(opts.outputDir, inputs[i]);
+    if (resumable) {
+      console.log(`Resuming interrupted job for ${inputs[i]} (${resumable.state.clipStatus.filter((c) => c.status === "done").length}/${resumable.state.clipStatus.length} clips done).`);
+    }
+    results.push(await runPipeline({ ...opts, input: inputs[i], resumeDir: resumable?.dir }));
     opts.onProgress?.("queue", i + 1, inputs.length);
   }
   return results;

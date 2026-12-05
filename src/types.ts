@@ -108,6 +108,10 @@ export interface RunResult {
   createdAt: string;
   /** Caption style used for this run's clips. */
   captionStyle: CaptionStyle;
+  /** "incomplete" while the run is still rendering (used by resume). */
+  status?: "incomplete" | "complete";
+  /** Project folder name (slug from the clip titles), once named. */
+  projectName?: string;
 }
 
 export interface LumiaError extends Error {
