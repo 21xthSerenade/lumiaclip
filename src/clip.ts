@@ -26,6 +26,7 @@ export function buildAss(
   start: number,
   end: number,
   outPath: string,
+  fontSize = 44,
 ): string {
   const lines: string[] = [
     "[Script Info]",
@@ -35,7 +36,7 @@ export function buildAss(
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    `Style: Default,DejaVu Sans,44,&H00FFFFFF,&H000000FF,&H80000000,&H80000000,1,0,0,0,100,100,0,0,1,2,0,2,20,20,120,1`,
+    `Style: Default,DejaVu Sans,${fontSize},&H00FFFFFF,&H000000FF,&H80000000,&H80000000,1,0,0,0,100,100,0,0,1,2,0,2,20,20,120,1`,
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -160,6 +161,10 @@ export interface ClipBuildOptions {
   platform: string;
   workDir: string;
   clipPrefix: string;
+  /** Caption font size in px (default 44). The agent chat can change this. */
+  captionSize?: number;
+  /** Optional title override (used by the agent chat "change title" command). */
+  titleOverride?: string;
 }
 
 /** Build one clip asset (video + captions + thumbnail + metadata). */
@@ -175,7 +180,9 @@ export async function buildClip(
   const thumbFile = join(opts.workDir, `${name}-thumb.jpg`);
 
   const hasWords = opts.transcript.segments.length > 0;
-  const assPath = hasWords ? buildAss(opts.transcript, moment.start, moment.end, assFile) : null;
+  const assPath = hasWords
+    ? buildAss(opts.transcript, moment.start, moment.end, assFile, opts.captionSize ?? 44)
+    : null;
 
   await cutClip(opts.sourceFile, moment.start, duration, assPath, videoFile);
 
@@ -184,7 +191,7 @@ export async function buildClip(
     .map((s) => s.text)
     .join(" ");
   const fallbackTitle = `Clip ${index + 1} — ${opts.platform}`;
-  const title = makeTitle(text, opts.language, fallbackTitle);
+  const title = opts.titleOverride ?? makeTitle(text, opts.language, fallbackTitle);
   const description = makeDescription(text, title, opts.language);
   const tags = makeTags(text, opts.language, opts.platform);
 
@@ -203,5 +210,7 @@ export async function buildClip(
     thumbnail: thumbFile,
     captionFile: assPath ?? "",
     text: text.slice(0, 500),
+    exported: false,
+    captionSize: opts.captionSize ?? 44,
   };
 }

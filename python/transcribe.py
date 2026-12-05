@@ -20,6 +20,28 @@ import json
 import sys
 
 
+def _patch_av_open() -> None:
+    """Compatibility shim: faster-whisper 1.2.x calls
+    ``av.open(path, mode="r", metadata_errors="ignore")``, but newer
+    PyAV (>= 15 or so) removed the ``metadata_errors`` keyword. Strip any
+    keyword ``av.open`` does not accept so transcription keeps working
+    on whatever PyAV version is installed.
+    """
+    try:
+        import av
+
+        orig_open = av.open
+
+        def patched_open(*args, **kwargs):  # type: ignore[no-untyped-def]
+            # Newer PyAV dropped this keyword; faster-whisper still passes it.
+            kwargs.pop("metadata_errors", None)
+            return orig_open(*args, **kwargs)
+
+        av.open = patched_open  # type: ignore[method-assign]
+    except Exception:
+        pass
+
+
 def fail(code: int, message: str) -> None:
     print(json.dumps({"error": message}), file=sys.stderr)
     sys.exit(code)
@@ -37,6 +59,7 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
+        _patch_av_open()
         from faster_whisper import WhisperModel
     except ImportError:
         fail(2, "faster-whisper is not installed in this Python environment.")

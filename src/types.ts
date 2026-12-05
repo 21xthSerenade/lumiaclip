@@ -72,12 +72,18 @@ export interface ClipAsset {
   thumbnail: string;
   captionFile: string;
   text: string;
+  /** True once the user confirmed this clip in the preview step. */
+  exported: boolean;
+  /** Caption font size used for this clip (default 44). */
+  captionSize: number;
 }
 
 export interface RunResult {
   runId: string;
   source: string;
   sourceType: "file" | "url";
+  /** Local video file on disk (the input itself, or the downloaded file). */
+  localFile: string;
   platform: PlatformId;
   mode: ClipMode;
   duration: number;

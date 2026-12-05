@@ -1,0 +1,167 @@
+// AI agent chat inside the CLI: the user talks in plain language and the
+// agent applies corrections to the current/last clip job.
+//
+// This is a local, offline intent parser (no LLM, no API keys): it matches
+// command-style instructions in English and Indonesian. Full free-form
+// conversation is what the MCP server is for — connect a real AI agent
+// (Claude, Cursor, ...) and it drives the same tools with a real model.
+//
+// Understood instructions (EN / ID):
+//   "make the captions bigger/smaller"  / "caption lebih besar/kecil"
+//   "use the second-best moment (for clip N)" / "pakai momen terbaik kedua"
+//   "make clip N 60 seconds" / "klip 2 jadi 60 detik"
+//   "change the title of clip N to ..." / "ganti judul klip 2 jadi ..."
+//   "regenerate the thumbnail (of clip N)" / "buat ulang thumbnail"
+//   "show clips" / "lihat klip"
+//   "export" / "export semua"  -> confirm all remaining clips
+//   "help" / "bantuan"         -> list what the chat understands
+//   "quit" / "keluar"          -> leave the chat
+
+import { pickMoments } from "./analyze.js";
+import { loadTranscript, rebuildClip } from "./pipeline.js";
+import type { RunResult } from "./types.js";
+
+export interface ChatReply {
+  text: string;
+  quit?: boolean;
+  changed?: boolean;
+}
+
+const HELP_EN = [
+  "I can fix the last clip job. Try:",
+  '  "make the captions bigger" / "make the captions smaller"',
+  '  "use the second-best moment for clip 2"',
+  '  "make clip 2 60 seconds"',
+  '  "change the title of clip 1 to My New Title"',
+  '  "regenerate the thumbnail of clip 2"',
+  '  "show clips"',
+  '  "export" (confirm all clips)  •  "quit" to leave',
+].join("\n");
+
+const HELP_ID = [
+  "Aku bisa memperbaiki hasil clip terakhir. Coba:",
+  '  "caption lebih besar" / "caption lebih kecil"',
+  '  "pakai momen terbaik kedua untuk klip 2"',
+  '  "klip 2 jadi 60 detik"',
+  '  "ganti judul klip 1 jadi Judul Baru"',
+  '  "buat ulang thumbnail klip 2"',
+  '  "lihat klip"',
+  '  "export" (konfirmasi semua klip)  •  "keluar" untuk selesai',
+].join("\n");
+
+function clipNum(text: string): number | null {
+  const m = text.match(/clip\s*(\d+)/i) ?? text.match(/klip\s*(\d+)/i);
+  return m ? parseInt(m[1], 10) : null;
+}
+
+export async function handleChatMessage(
+  raw: string,
+  result: RunResult,
+  lang: "en" | "id",
+): Promise<ChatReply> {
+  const text = raw.trim();
+  const lower = text.toLowerCase();
+  const id = lang === "id";
+
+  if (/^(quit|exit|keluar|done|selesai)\b/.test(lower)) {
+    return { text: id ? "Oke, kembali ke menu." : "OK, back to the menu.", quit: true };
+  }
+  if (/^(help|bantuan|what can you do|apa yang bisa)/.test(lower)) {
+    return { text: id ? HELP_ID : HELP_EN };
+  }
+  if (/^(show clips|lihat klip|list clips?|daftar klip)/.test(lower)) {
+    const lines = result.clips.map(
+      (c) => `#${c.index} score ${c.score} — ${c.title} (${Math.round(c.duration)}s)${c.exported ? " [exported]" : ""}`,
+    );
+    return { text: lines.join("\n") };
+  }
+  if (/^(export|export semua|export all|confirm all)/.test(lower)) {
+    return { text: "__EXPORT_ALL__", changed: true };
+  }
+
+  // Captions bigger / smaller (applies to every clip in the run).
+  if (/caption.*(bigger|larger|besar)|caption.*(bigger|lebih besar)/.test(lower) ||
+      /captions? (lebih )?besar/.test(lower)) {
+    for (const clip of result.clips) {
+      await rebuildClip(result, clip.index, { captionSize: Math.min(64, clip.captionSize + 8) });
+    }
+    return { text: id ? "Caption diperbesar (+8) dan semua klip di-render ulang." : "Captions made bigger (+8) and all clips re-rendered.", changed: true };
+  }
+  if (/caption.*(smaller|kecil)|captions? (lebih )?kecil/.test(lower)) {
+    for (const clip of result.clips) {
+      await rebuildClip(result, clip.index, { captionSize: Math.max(28, clip.captionSize - 8) });
+    }
+    return { text: id ? "Caption diperkecil (-8) dan semua klip di-render ulang." : "Captions made smaller (-8) and all clips re-rendered.", changed: true };
+  }
+
+  // Use the second-best / next-best moment for a clip.
+  if (/second[- ]best|next[- ]best|terbaik kedua|momen (berikutnya|selanjutnya)/.test(lower)) {
+    const n = clipNum(lower) ?? 1;
+    const clip = result.clips.find((c) => c.index === n);
+    if (!clip) return { text: id ? `Klip ${n} tidak ada.` : `Clip ${n} does not exist.` };
+    const transcript = loadTranscript(result.outputDir);
+    if (!transcript || transcript.segments.length === 0) {
+      return { text: id ? "Tidak ada transkrip untuk memilih momen lain." : "No transcript to pick another moment from." };
+    }
+    transcript.duration = result.duration;
+    const candidates = pickMoments(transcript, Math.round(clip.duration), result.clips.length + 3);
+    const used = result.clips.filter((c) => c.index !== n).map((c) => [c.start, c.end] as [number, number]);
+    const next = candidates.find((m) => !used.some(([s, e]) => Math.min(m.end, e) - Math.max(m.start, s) > 5));
+    if (!next) {
+      return { text: id ? "Tidak ada momen lain yang cukup bagus." : "No other good moment found." };
+    }
+    const rebuilt = await rebuildClip(result, n, { moment: next });
+    return {
+      text: id
+        ? `Klip ${n} diganti ke momen ${Math.round(next.start)}s-${Math.round(next.end)}s (skor ${next.score}).`
+        : `Clip ${n} switched to the moment at ${Math.round(next.start)}s-${Math.round(next.end)}s (score ${next.score}).`,
+      changed: true,
+    };
+  }
+
+  // Change clip length: "make clip 2 60 seconds" / "klip 2 jadi 60 detik".
+  const lenMatch = lower.match(/(?:make )?(?:clip|klip)\s*(\d+)\s*(?:jadi\s*)?(\d+)\s*(?:seconds?|detik|sec|s\b)/);
+  if (lenMatch) {
+    const n = parseInt(lenMatch[1], 10);
+    const len = parseInt(lenMatch[2], 10);
+    if (![30, 60, 90].includes(len) && (len < 10 || len > 300)) {
+      return { text: id ? "Panjang klip harus 10-300 detik." : "Clip length must be 10-300 seconds." };
+    }
+    const rebuilt = await rebuildClip(result, n, { length: len });
+    return {
+      text: id
+        ? `Klip ${n} sekarang ${Math.round(rebuilt.duration)} detik.`
+        : `Clip ${n} is now ${Math.round(rebuilt.duration)} seconds.`,
+      changed: true,
+    };
+  }
+
+  // Change title: "change the title of clip 1 to X" / "ganti judul klip 1 jadi X".
+  const titleMatch = text.match(/(?:change the title of clip|ganti judul klip)\s*(\d+)\s*(?:to|jadi)\s*(.+)/i);
+  if (titleMatch) {
+    const n = parseInt(titleMatch[1], 10);
+    const newTitle = titleMatch[2].trim().replace(/^["']|["']$/g, "");
+    if (!newTitle) return { text: id ? "Judul barunya apa?" : "What should the new title be?" };
+    const rebuilt = await rebuildClip(result, n, { title: newTitle });
+    return {
+      text: id ? `Judul klip ${n} diganti jadi "${rebuilt.title}".` : `Clip ${n} title changed to "${rebuilt.title}".`,
+      changed: true,
+    };
+  }
+
+  // Regenerate thumbnail.
+  if (/regenerate.*thumbnail|buat ulang thumbnail|thumbnail (baru|lagi)/.test(lower)) {
+    const n = clipNum(lower) ?? 1;
+    const rebuilt = await rebuildClip(result, n, {});
+    return {
+      text: id ? `Thumbnail klip ${n} dibuat ulang.` : `Thumbnail for clip ${n} regenerated.`,
+      changed: true,
+    };
+  }
+
+  return {
+    text: id
+      ? "Maaf, aku belum mengerti itu. Ketik \"bantuan\" untuk melihat yang aku bisa lakukan."
+      : "Sorry, I did not understand that. Type \"help\" to see what I can do.",
+  };
+}

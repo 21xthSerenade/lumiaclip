@@ -1,25 +1,32 @@
 // Interactive `lumia` CLI: clean numbered menu, summary before running,
-// progress bar while working, clip list with scores when done.
+// progress while working, preview + confirm before export, agent chat for
+// corrections, queue/batch, and saved settings.
+//
+// Visual style follows the Daytona CLI UX reference (modern styled TUI:
+// panels, spinners, clear status, friendly prompts) implemented with the
+// local style module — stdlib only, no new dependencies.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
+import { handleChatMessage } from "./chat.js";
 import { PLATFORMS, VERSION, loadConfig, platformById, repoRoot, saveConfig } from "./config.js";
 import { t } from "./i18n.js";
-import { printProgress, runPipeline } from "./pipeline.js";
+import { exportAll, finalizeRun, printProgress, runPipeline, runQueue } from "./pipeline.js";
 import type { ClipMode, ContentLanguage, LumiaConfig, PlatformId, ProgramLanguage, RunResult } from "./types.js";
+import { bold, dim, fail, green, ok, panel, teal, warn } from "./style.js";
 import { formatSeconds } from "./util.js";
 
 const BANNER = `
-  _                    _       _____ _ _
- | |                  (_)     / ____| (_)
- | |    _   _ _ __ ___ _  __ _| |    | |_ _ __
- | |   | | | | '_ \` _ \\ |/ _\` | |    | | | '_ \\
- | |___| |_| | | | | | | (_| | |____| | | |_) |
- |______\\__,_|_| |_| |_|\\__,_|\\_____|_|_| .__/
-                                        | |
-                                        |_|  v${VERSION}
+  ${teal(" _                    _       _____ _ _")}
+  ${teal("| |                  (_)     / ____| (_)")}
+  ${teal("| |    _   _ _ __ ___ _  __ _| |    | |_ _ __")}
+  ${teal("| |   | | | | '_ ` _ \\ |/ _` | |    | | | '_ \\")}
+  ${teal("| |___| |_| | | | | | | (_| | |____| | | |_) |")}
+  ${teal("|______\\__,_|_| |_| |_|\\__,_|\\_____|_|_| .__/")}
+  ${dim("                                        | |")}
+  ${dim("                                        |_|")}  ${bold(`v${VERSION}`)}
 `;
 
 export function mcpConfigSnippet(): { command: string; args: string[]; note: string } {
@@ -33,48 +40,45 @@ export function mcpConfigSnippet(): { command: string; args: string[]; note: str
 export function printConnectInfo(lang: ProgramLanguage): void {
   const cfg = mcpConfigSnippet();
   const json = JSON.stringify(
-    {
-      mcpServers: {
-        lumiaclip: {
-          command: cfg.command,
-          args: cfg.args,
-        },
-      },
-    },
+    { mcpServers: { lumiaclip: { command: cfg.command, args: cfg.args } } },
     null,
     2,
   );
-  console.log(`\n=== ${t(lang, "connectTitle")} ===\n`);
-  console.log("Add this to your MCP client config (Claude, Cursor, VS Code, etc.):\n");
-  console.log(json);
-  console.log(`\n${cfg.note}`);
-  console.log("\nFor an AI agent with its own VM (like Hoshilily):");
-  console.log("  1. Send the agent the repo URL above.");
-  console.log("  2. The agent clones it, runs npm install && npm run build.");
-  console.log("  3. The agent starts the MCP server with the config above;");
-  console.log("     it auto-connects. Tools: download_video, transcribe_video,");
-  console.log("     analyse_moments, cut_clips, clip_assets, list_results, clip_video.");
-  console.log("\nThe agent can then: analyse which parts are good to clip, cut");
-  console.log("clips, write captions, titles, descriptions, SEO tags and thumbnails.");
+  console.log(`\n${panel(t(lang, "connectTitle"), [
+    "Add this to your MCP client config (Claude, Cursor, VS Code, etc.):",
+    "",
+    ...json.split("\n"),
+    "",
+    cfg.note,
+    "",
+    "For an AI agent with its own VM (like Hoshilily):",
+    "  1. Send the agent the repo URL above.",
+    "  2. The agent clones it, runs npm install && npm run build.",
+    "  3. The agent starts the MCP server with the config above;",
+    "     it auto-connects. Tools: download_video, transcribe_video,",
+    "     analyse_moments, cut_clips, clip_assets, list_results, clip_video.",
+    "",
+    "The agent can then: analyse which parts are good to clip, cut",
+    "clips, write captions, titles, descriptions, SEO tags and thumbnails.",
+  ])}`);
 }
 
 function printResults(result: RunResult, cfg: LumiaConfig): void {
   const lang = cfg.programLanguage;
-  console.log(`\n=== ${result.clips.length} ${t(lang, "clipsFound")} ===`);
-  console.log(`Source: ${result.source} (${formatSeconds(result.duration)})`);
-  console.log(`Platform: ${result.platform} | Mode: ${result.mode} | Language: ${result.language}`);
+  console.log(`\n${bold(`${result.clips.length} ${t(lang, "clipsFound")}`)} — ${result.source} (${formatSeconds(result.duration)})`);
+  console.log(dim(`Platform: ${result.platform} | Mode: ${result.mode} | Language: ${result.language}`));
   if (!result.transcriptFromWhisper) {
-    console.log("Note: no transcript (Whisper unavailable); clips cut by equal split.");
+    console.log(warn("No transcript (Whisper unavailable); clips cut by equal split."));
   }
-  for (const w of result.warnings) console.log(`Warning: ${w}`);
+  for (const w of result.warnings) console.log(warn(w));
   for (const c of result.clips) {
-    console.log(`\n#${c.index}  score ${c.score}  ${formatSeconds(c.start)}-${formatSeconds(c.end)}`);
+    console.log(`\n  ${bold(`#${c.index}`)}  score ${c.score}  ${formatSeconds(c.start)}-${formatSeconds(c.end)}${c.exported ? green("  [exported]") : ""}`);
     console.log(`  Title: ${c.title}`);
     console.log(`  File:  ${c.file}`);
     console.log(`  Thumb: ${c.thumbnail}`);
     console.log(`  Tags:  ${c.tags.join(", ")}`);
   }
-  console.log(`\nAll files: ${result.outputDir}`);
+  console.log(`\n${dim(`All files: ${result.outputDir}`)}`);
 }
 
 function latestResult(cfg: LumiaConfig): RunResult | null {
@@ -92,15 +96,13 @@ function latestResult(cfg: LumiaConfig): RunResult | null {
   }
 }
 
-async function ask(rl: ReturnType<typeof createInterface>, q: string): Promise<string> {
+type RL = ReturnType<typeof createInterface>;
+
+async function ask(rl: RL, q: string): Promise<string> {
   return (await rl.question(q)).trim();
 }
 
-async function pickNumber(
-  rl: ReturnType<typeof createInterface>,
-  prompt: string,
-  options: string[],
-): Promise<number> {
+async function pickNumber(rl: RL, prompt: string, options: string[]): Promise<number> {
   options.forEach((o, i) => console.log(`  ${i + 1}. ${o}`));
   const raw = await ask(rl, `${prompt} [1-${options.length}]: `);
   const n = parseInt(raw, 10);
@@ -108,16 +110,44 @@ async function pickNumber(
   return n;
 }
 
-async function clipFlow(rl: ReturnType<typeof createInterface>, cfg: LumiaConfig): Promise<void> {
+/** Preview step: show each staged clip, confirm or reject it, then export. */
+async function previewAndExport(rl: RL, result: RunResult, cfg: LumiaConfig): Promise<RunResult> {
   const lang = cfg.programLanguage;
-  const source = await ask(rl, `\n${t(lang, "promptSource")}: `);
-  if (!source) return;
+  console.log(`\n${panel(t(lang, "previewTitle"), [
+    `Source: ${result.source} (${formatSeconds(result.duration)})`,
+    "Review each clip, then confirm (Y) or reject (n). Rejected clips stay",
+    "in the run folder but are not exported.",
+  ])}`);
+  const confirmed: number[] = [];
+  for (const clip of result.clips) {
+    console.log(`\n  ${bold(`#${clip.index}`)}  score ${clip.score}  ${formatSeconds(clip.start)}-${formatSeconds(clip.end)} (${Math.round(clip.duration)}s)`);
+    console.log(`  Title: ${clip.title}`);
+    console.log(`  Thumb: ${clip.thumbnail}`);
+    console.log(`  Tags:  ${clip.tags.join(", ")}`);
+    const answer = await ask(rl, `  ${t(lang, "confirmClip")} [Y/n]: `);
+    if (answer.toLowerCase() !== "n") {
+      confirmed.push(clip.index);
+    } else {
+      console.log(`  ${dim(t(lang, "rejectedClip"))}`);
+    }
+  }
+  const final = finalizeRun(result, confirmed);
+  console.log(`\n${ok(`${t(lang, "exportedTo")}: ${join(result.outputDir, "export")} (${confirmed.length}/${result.clips.length})`)}`);
+  return final;
+}
+
+async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<RunResult[]> {
+  const lang = cfg.programLanguage;
+  // Queue: one input per line, or several separated by commas.
+  const rawSources = await ask(rl, `\n${t(lang, "promptSource")} (comma-separated for a queue): `);
+  const sources = rawSources.split(",").map((s) => s.trim()).filter(Boolean);
+  if (sources.length === 0) return [];
 
   const platformIds = Object.keys(PLATFORMS) as PlatformId[];
   const p = await pickNumber(rl, t(lang, "promptPlatform"), platformIds.map((id) => PLATFORMS[id].name));
   if (p === -1) {
-    console.log(t(lang, "invalidChoice"));
-    return;
+    console.log(fail(t(lang, "invalidChoice")));
+    return [];
   }
   const platform = platformIds[p - 1];
   const preset = platformById(platform);
@@ -125,34 +155,35 @@ async function clipFlow(rl: ReturnType<typeof createInterface>, cfg: LumiaConfig
   const modeOptions = ["AUTO (AI decides)", "30 seconds", "60 seconds", "Mixed 30s + 60s"];
   const m = await pickNumber(rl, t(lang, "promptMode"), modeOptions);
   if (m === -1) {
-    console.log(t(lang, "invalidChoice"));
-    return;
+    console.log(fail(t(lang, "invalidChoice")));
+    return [];
   }
   const mode: ClipMode = m === 1 ? "auto" : m === 2 ? "30" : m === 3 ? "60" : "mixed";
 
   const langOptions = ["English", "Bahasa Indonesia"];
   const l = await pickNumber(rl, t(lang, "promptContentLang"), langOptions);
   if (l === -1) {
-    console.log(t(lang, "invalidChoice"));
-    return;
+    console.log(fail(t(lang, "invalidChoice")));
+    return [];
   }
   const contentLanguage: ContentLanguage = l === 1 ? "en" : "id";
-
   const length = mode === "30" ? 30 : mode === "60" ? 60 : undefined;
 
   // Summary before running.
-  console.log(`\n--- ${t(lang, "summaryTitle")} ---`);
-  console.log(`  Source:   ${source}`);
-  console.log(`  Platform: ${preset.name} (max ${preset.maxClipSeconds}s per clip)`);
-  console.log(`  Mode:     ${mode}${length ? ` (${length}s)` : ""}`);
-  console.log(`  Language: ${contentLanguage}`);
-  console.log(`  Output:   ${cfg.outputDir}`);
-  const ok = await ask(rl, "Run? [Y/n]: ");
-  if (ok.toLowerCase() === "n") return;
+  console.log(`\n${panel(t(lang, "summaryTitle"), [
+    `  ${t(lang, "queueTitle")}: ${sources.length} video${sources.length > 1 ? "s" : ""}`,
+    ...sources.map((s, i) => `    ${i + 1}. ${s}`),
+    `  Platform: ${preset.name} (max ${preset.maxClipSeconds}s per clip)`,
+    `  Mode:     ${mode}${length ? ` (${length}s)` : ""}`,
+    `  Language: ${contentLanguage}`,
+    `  Output:   ${cfg.outputDir}`,
+  ])}`);
+  const go = await ask(rl, "Run? [Y/n]: ");
+  if (go.toLowerCase() === "n") return [];
 
+  const results: RunResult[] = [];
   try {
-    const result = await runPipeline({
-      input: source,
+    const runs = await runQueue(sources, {
       platform,
       mode,
       length,
@@ -161,45 +192,125 @@ async function clipFlow(rl: ReturnType<typeof createInterface>, cfg: LumiaConfig
       autoMaxClips: cfg.autoMaxClips,
       onProgress: (stage, done, total) => printProgress(stage, done, total),
     });
-    printResults(result, cfg);
+    for (const run of runs) {
+      const final = await previewAndExport(rl, run, cfg);
+      printResults(final, cfg);
+      results.push(final);
+    }
   } catch (e) {
     const err = e as Error & { fallback?: string };
-    console.log(`\nError: ${err.message}`);
+    console.log(`\n${fail(err.message)}`);
     if (err.fallback) console.log(`Fallback: ${err.fallback}`);
   }
+  return results;
 }
 
-async function changeLanguage(rl: ReturnType<typeof createInterface>, cfg: LumiaConfig): Promise<LumiaConfig> {
+async function changeLanguage(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
   const n = await pickNumber(rl, "Language / Bahasa", ["English", "Bahasa Indonesia"]);
   if (n === -1) {
-    console.log(t(cfg.programLanguage, "invalidChoice"));
+    console.log(fail(t(cfg.programLanguage, "invalidChoice")));
     return cfg;
   }
   const next: LumiaConfig = { ...cfg, programLanguage: n === 1 ? "en" : "id" };
   saveConfig(next);
-  console.log(`Language set to ${next.programLanguage === "en" ? "English" : "Bahasa Indonesia"}.`);
+  console.log(ok(`Language set to ${next.programLanguage === "en" ? "English" : "Bahasa Indonesia"}.`));
   return next;
+}
+
+async function settingsMenu(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
+  const lang = cfg.programLanguage;
+  for (;;) {
+    console.log(`\n${panel(t(lang, "settingsTitle"), [
+      `  1. Default platform:      ${cfg.defaultPlatform}`,
+      `  2. Default clip mode:     ${cfg.defaultMode}`,
+      `  3. Content language:      ${cfg.contentLanguage}`,
+      `  4. Output folder:         ${cfg.outputDir}`,
+      `  5. Max clips (AUTO mode): ${cfg.autoMaxClips}`,
+      `  6. Back`,
+    ])}`);
+    const raw = await ask(rl, `${t(lang, "promptChoice")} [1-6]: `);
+    const choice = parseInt(raw, 10);
+    if (choice === 6 || Number.isNaN(choice)) return cfg;
+    let next = { ...cfg };
+    if (choice === 1) {
+      const ids = Object.keys(PLATFORMS) as PlatformId[];
+      const n = await pickNumber(rl, t(lang, "promptPlatform"), ids.map((id) => PLATFORMS[id].name));
+      if (n !== -1) next.defaultPlatform = ids[n - 1];
+    } else if (choice === 2) {
+      const n = await pickNumber(rl, t(lang, "promptMode"), ["AUTO (AI decides)", "30 seconds", "60 seconds", "Mixed 30s + 60s"]);
+      if (n !== -1) next.defaultMode = (["auto", "30", "60", "mixed"] as ClipMode[])[n - 1];
+    } else if (choice === 3) {
+      const n = await pickNumber(rl, t(lang, "promptContentLang"), ["English", "Bahasa Indonesia"]);
+      if (n !== -1) next.contentLanguage = n === 1 ? "en" : "id";
+    } else if (choice === 4) {
+      const dir = await ask(rl, "Output folder: ");
+      if (dir) next.outputDir = dir;
+    } else if (choice === 5) {
+      const rawMax = await ask(rl, "Max clips (1-10): ");
+      const n = parseInt(rawMax, 10);
+      if (Number.isFinite(n) && n >= 1 && n <= 10) next.autoMaxClips = n;
+    } else {
+      console.log(fail(t(lang, "invalidChoice")));
+      continue;
+    }
+    cfg = next;
+    saveConfig(cfg);
+    console.log(ok("Settings saved."));
+  }
+}
+
+async function chatSession(rl: RL, cfg: LumiaConfig): Promise<void> {
+  const lang = cfg.programLanguage;
+  const result = latestResult(cfg);
+  if (!result) {
+    console.log(`\n${t(lang, "noChatJob")}`);
+    return;
+  }
+  console.log(`\n${panel("Agent Chat", [
+    t(lang, "chatWelcome"),
+    `Job: ${result.source} — ${result.clips.length} clips, ${result.platform} / ${result.mode}`,
+  ])}`);
+  for (;;) {
+    const msg = await ask(rl, `\n${teal(t(lang, "chatPrompt"))} › `);
+    if (!msg) continue;
+    const reply = await handleChatMessage(msg, result, lang);
+    if (reply.text === "__EXPORT_ALL__") {
+      const final = exportAll(result);
+      console.log(ok(`${t(lang, "exportedTo")}: ${join(result.outputDir, "export")} (${final.clips.length}/${final.clips.length})`));
+      continue;
+    }
+    console.log(`\n${reply.text}`);
+    if (reply.quit) return;
+    if (reply.changed) {
+      // Reload the (possibly rebuilt) run so the next message sees new state.
+      const fresh = latestResult(cfg);
+      if (fresh) Object.assign(result, fresh);
+      console.log(dim("Run updated. Type 'show clips' to review, 'export' when ready."));
+    }
+  }
 }
 
 export async function interactive(): Promise<void> {
   let cfg = loadConfig();
   const rl = createInterface({ input, output });
   console.log(BANNER);
-  console.log(`  ${t(cfg.programLanguage, "bannerTagline")}\n`);
+  console.log(`  ${dim(t(cfg.programLanguage, "bannerTagline"))}\n`);
 
   for (;;) {
     const lang = cfg.programLanguage;
-    console.log(`--- ${t(lang, "menuTitle")} ---`);
+    console.log(`--- ${bold(t(lang, "menuTitle"))} ---`);
     const items = [
       t(lang, "menuClip"),
       t(lang, "menuResults"),
+      t(lang, "menuChat"),
       t(lang, "menuLanguage"),
+      t(lang, "menuSettings"),
       t(lang, "menuHelp"),
       t(lang, "menuConnect"),
       t(lang, "menuExit"),
     ];
     items.forEach((it, i) => console.log(`  ${i + 1}. ${it}`));
-    const raw = await ask(rl, `\n${t(lang, "promptChoice")} [1-6]: `);
+    const raw = await ask(rl, `\n${t(lang, "promptChoice")} [1-8]: `);
     const choice = parseInt(raw, 10);
     switch (choice) {
       case 1:
@@ -212,27 +323,33 @@ export async function interactive(): Promise<void> {
         break;
       }
       case 3:
-        cfg = await changeLanguage(rl, cfg);
+        await chatSession(rl, cfg);
         break;
       case 4:
-        console.log(`\n${t(lang, "helpText")}\n`);
+        cfg = await changeLanguage(rl, cfg);
         break;
       case 5:
-        printConnectInfo(lang);
+        cfg = await settingsMenu(rl, cfg);
         break;
       case 6:
+        console.log(`\n${t(lang, "helpText")}\n`);
+        break;
+      case 7:
+        printConnectInfo(lang);
+        break;
+      case 8:
         console.log(`\n${t(lang, "goodbye")}`);
         rl.close();
         return;
       default:
-        console.log(t(lang, "invalidChoice"));
+        console.log(fail(t(lang, "invalidChoice")));
     }
-    await ask(rl, `\n${t(lang, "pressEnter")}... `);
+    await ask(rl, `\n${dim(t(lang, "pressEnter"))}... `);
   }
 }
 
 export interface DirectArgs {
-  input?: string;
+  inputs: string[];
   platform: PlatformId;
   mode: ClipMode;
   length?: number;
@@ -240,28 +357,29 @@ export interface DirectArgs {
 }
 
 export function parseDirectArgs(argv: string[]): DirectArgs | null {
-  // lumia clip <input> [--platform tiktok] [--mode auto|30|60|mixed] [--lang en|id]
-  if (argv[0] !== "clip" || !argv[1]) return null;
-  const out: DirectArgs = { input: argv[1], platform: "tiktok", mode: "auto", lang: "en" };
-  for (let i = 2; i < argv.length; i++) {
+  // lumia clip <input...> [--platform tiktok] [--mode auto|30|60|mixed] [--lang en|id]
+  if (argv[0] !== "clip" || argv.length < 2) return null;
+  const out: DirectArgs = { inputs: [], platform: "tiktok", mode: "auto", lang: "en" };
+  let i = 1;
+  while (i < argv.length && !argv[i].startsWith("--")) {
+    out.inputs.push(argv[i]);
+    i++;
+  }
+  for (; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--platform" && argv[i + 1]) out.platform = argv[++i] as PlatformId;
     else if (a === "--mode" && argv[i + 1]) out.mode = argv[++i] as ClipMode;
     else if (a === "--lang" && argv[i + 1]) out.lang = argv[++i] as ContentLanguage;
     else if (a === "--length" && argv[i + 1]) out.length = parseInt(argv[++i], 10);
   }
+  if (out.inputs.length === 0) return null;
   return out;
 }
 
 export async function runDirect(args: DirectArgs): Promise<number> {
   const cfg = loadConfig();
-  if (!args.input) {
-    console.error("Usage: lumia clip <path-or-url> [--platform tiktok] [--mode auto|30|60|mixed] [--lang en|id]");
-    return 1;
-  }
   try {
-    const result = await runPipeline({
-      input: args.input,
+    const runs = await runQueue(args.inputs, {
       platform: args.platform,
       mode: args.mode,
       length: args.length,
@@ -270,11 +388,15 @@ export async function runDirect(args: DirectArgs): Promise<number> {
       autoMaxClips: cfg.autoMaxClips,
       onProgress: (stage, done, total) => printProgress(stage, done, total),
     });
-    printResults(result, cfg);
+    for (const run of runs) {
+      // Direct mode is non-interactive: export everything, no preview step.
+      const final = exportAll(run);
+      printResults(final, cfg);
+    }
     return 0;
   } catch (e) {
     const err = e as Error & { fallback?: string };
-    console.error(`Error: ${err.message}`);
+    console.error(fail(`Error: ${err.message}`));
     if (err.fallback) console.error(`Fallback: ${err.fallback}`);
     return 1;
   }

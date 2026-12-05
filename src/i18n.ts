@@ -9,7 +9,9 @@ export type StringKey =
   | "menuTitle"
   | "menuClip"
   | "menuResults"
+  | "menuChat"
   | "menuLanguage"
+  | "menuSettings"
   | "menuHelp"
   | "menuConnect"
   | "menuExit"
@@ -27,7 +29,17 @@ export type StringKey =
   | "invalidChoice"
   | "pressEnter"
   | "helpText"
-  | "connectTitle";
+  | "connectTitle"
+  | "settingsTitle"
+  | "previewTitle"
+  | "confirmClip"
+  | "confirmAll"
+  | "exportedTo"
+  | "rejectedClip"
+  | "chatWelcome"
+  | "chatPrompt"
+  | "queueTitle"
+  | "noChatJob";
 
 const STRINGS: Record<ProgramLanguage, Record<StringKey, string>> = {
   en: {
@@ -35,7 +47,9 @@ const STRINGS: Record<ProgramLanguage, Record<StringKey, string>> = {
     menuTitle: "What do you want to do?",
     menuClip: "Clip a video",
     menuResults: "View last results",
+    menuChat: "Chat with Agent (fix clips)",
     menuLanguage: "Change Language",
+    menuSettings: "Settings",
     menuHelp: "Help",
     menuConnect: "Connect AI Agent (MCP)",
     menuExit: "Exit",
@@ -72,13 +86,25 @@ const STRINGS: Record<ProgramLanguage, Record<StringKey, string>> = {
       "MCP: pick 'Connect AI Agent' in the menu for the config.",
     ].join("\n"),
     connectTitle: "Connect an AI agent (MCP)",
+    settingsTitle: "Settings (saved, used as defaults)",
+    previewTitle: "Preview — confirm each clip before export",
+    confirmClip: "Keep this clip?",
+    confirmAll: "Keep all clips?",
+    exportedTo: "Exported to",
+    rejectedClip: "Rejected, kept in staging",
+    chatWelcome: "Chat with the agent about the last clip job. Type 'help' for what I can do, 'quit' to leave.",
+    chatPrompt: "you",
+    queueTitle: "Queue",
+    noChatJob: "No clip job yet. Clip a video first, then come back to chat.",
   },
   id: {
     bannerTagline: "Ubah video panjang jadi klip vertikal pendek.",
     menuTitle: "Mau apa?",
     menuClip: "Clip video",
     menuResults: "Lihat hasil terakhir",
+    menuChat: "Chat dengan Agent (perbaiki klip)",
     menuLanguage: "Ganti Bahasa",
+    menuSettings: "Pengaturan",
     menuHelp: "Bantuan",
     menuConnect: "Hubungkan AI Agent (MCP)",
     menuExit: "Keluar",
@@ -116,6 +142,16 @@ const STRINGS: Record<ProgramLanguage, Record<StringKey, string>> = {
       "MCP: pilih 'Hubungkan AI Agent' di menu untuk konfigurasinya.",
     ].join("\n"),
     connectTitle: "Hubungkan AI agent (MCP)",
+    settingsTitle: "Pengaturan (disimpan, dipakai sebagai default)",
+    previewTitle: "Preview — konfirmasi tiap klip sebelum export",
+    confirmClip: "Simpan klip ini?",
+    confirmAll: "Simpan semua klip?",
+    exportedTo: "Diekspor ke",
+    rejectedClip: "Ditolak, tetap di staging",
+    chatWelcome: "Chat dengan agent soal hasil clip terakhir. Ketik 'bantuan' untuk melihat yang aku bisa, 'keluar' untuk selesai.",
+    chatPrompt: "kamu",
+    queueTitle: "Antrean",
+    noChatJob: "Belum ada hasil clip. Clip video dulu, baru balik ke chat.",
   },
 };
 

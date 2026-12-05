@@ -1,18 +1,22 @@
 // Pipeline: resolve input -> transcribe -> pick moments -> build clips.
-// Reports progress through a callback; every step has a fallback.
+// Clips are built into a staging area first; the preview step (CLI) confirms
+// them, and finalizeRun() exports only the confirmed ones.
+// Also exposes rebuildClip() for the agent chat and runQueue() for batch jobs.
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pickMoments, uniformSplit } from "./analyze.js";
-import { buildClip } from "./clip.js";
+import { buildClip, makeThumbnail } from "./clip.js";
 import { platformById } from "./config.js";
 import { resolveInput } from "./download.js";
 import { transcribe } from "./transcribe.js";
 import type {
   ClipMode,
   ContentLanguage,
+  Moment,
   PlatformId,
   RunResult,
+  Transcript,
 } from "./types.js";
 import { probeDuration, progressBar } from "./util.js";
 
@@ -32,6 +36,29 @@ function runId(): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+export function resultPath(runDir: string): string {
+  return join(runDir, "result.json");
+}
+
+export function loadResult(runDir: string): RunResult {
+  return JSON.parse(readFileSync(resultPath(runDir), "utf-8")) as RunResult;
+}
+
+export function saveResult(result: RunResult): void {
+  writeFileSync(resultPath(result.outputDir), JSON.stringify(result, null, 2), "utf-8");
+}
+
+export function loadTranscript(runDir: string): Transcript | null {
+  const p = join(runDir, "transcript.json");
+  if (!existsSync(p)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(p, "utf-8")) as { language: string; segments: Transcript["segments"] };
+    return { language: raw.language, segments: raw.segments ?? [], fromWhisper: true, duration: 0 };
+  } catch {
+    return null;
+  }
 }
 
 export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
@@ -61,8 +88,11 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
   progress("transcribe", 2, 5);
 
   // 4. Pick moments.
-  const lengths = opts.mode === "mixed" ? [30, 60] : opts.mode === "auto" ? [platform.defaultLength] : [opts.length ?? platform.defaultLength];
-  const targetLength = lengths[0];
+  const targetLength = opts.mode === "mixed"
+    ? platform.defaultLength
+    : opts.mode === "auto"
+      ? platform.defaultLength
+      : (opts.length ?? platform.defaultLength);
   let moments = transcript.fromWhisper && transcript.segments.length > 0
     ? pickMoments(transcript, targetLength, opts.autoMaxClips)
     : [];
@@ -87,7 +117,7 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
   }
   progress("analyse", 3, 5);
 
-  // 5. Build clips.
+  // 5. Build clips (staged, not yet exported).
   const clips = [];
   for (let i = 0; i < moments.length; i++) {
     progress("clip", 3 + (i / moments.length) * 2, 5);
@@ -107,6 +137,7 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
     runId: id,
     source: resolved.source,
     sourceType: resolved.sourceType,
+    localFile: resolved.file,
     platform: platform.id,
     mode: opts.mode,
     duration,
@@ -117,8 +148,105 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
     warnings,
     createdAt: new Date().toISOString(),
   };
-  writeFileSync(join(runDir, "result.json"), JSON.stringify(result, null, 2), "utf-8");
+  saveResult(result);
   return result;
+}
+
+/**
+ * Export the confirmed clips of a run into <runDir>/export/ and mark them
+ * exported in result.json. Rejected clips stay staged in the run dir.
+ */
+export function finalizeRun(result: RunResult, confirmedIndexes: number[]): RunResult {
+  const exportDir = join(result.outputDir, "export");
+  mkdirSync(exportDir, { recursive: true });
+  const confirmed = new Set(confirmedIndexes);
+  for (const clip of result.clips) {
+    if (!confirmed.has(clip.index)) continue;
+    const base = `clip-${String(clip.index).padStart(2, "0")}`;
+    copyFileSync(clip.file, join(exportDir, `${base}.mp4`));
+    if (existsSync(clip.thumbnail)) copyFileSync(clip.thumbnail, join(exportDir, `${base}-thumb.jpg`));
+    clip.exported = true;
+  }
+  saveResult(result);
+  return result;
+}
+
+/** Export every clip of a run (used by direct mode / MCP, no preview step). */
+export function exportAll(result: RunResult): RunResult {
+  return finalizeRun(result, result.clips.map((c) => c.index));
+}
+
+export interface RebuildChanges {
+  /** New moment window for this clip (e.g. "use the next-best moment"). */
+  moment?: Moment;
+  /** New clip length in seconds; re-centres the moment. */
+  length?: number;
+  /** New caption font size. */
+  captionSize?: number;
+  /** New title (also regenerates the thumbnail). */
+  title?: string;
+}
+
+/**
+ * Rebuild one clip of an existing run with the given changes (agent chat).
+ * Returns the updated clip asset.
+ */
+export async function rebuildClip(
+  result: RunResult,
+  clipIndex: number,
+  changes: RebuildChanges,
+): Promise<RunResult["clips"][number]> {
+  const clip = result.clips.find((c) => c.index === clipIndex);
+  if (!clip) throw new Error(`Clip ${clipIndex} does not exist in this run.`);
+  const transcript = loadTranscript(result.outputDir) ?? {
+    language: result.language,
+    segments: [],
+    fromWhisper: false,
+    duration: result.duration,
+  };
+  transcript.duration = result.duration;
+
+  let moment: Moment = { start: clip.start, end: clip.end, score: clip.score, reasons: [], text: clip.text };
+  if (changes.moment) moment = changes.moment;
+  if (changes.length) {
+    const mid = (moment.start + moment.end) / 2;
+    const len = Math.min(changes.length, result.duration);
+    moment = { ...moment, start: Math.max(0, mid - len / 2), end: Math.min(result.duration, mid + len / 2) };
+    moment.end = moment.start + len <= result.duration ? moment.start + len : result.duration;
+    moment.start = Math.max(0, moment.end - len);
+  }
+
+  const rebuilt = await buildClip(moment, clipIndex - 1, {
+    sourceFile: result.localFile,
+    transcript,
+    language: result.language,
+    platform: result.platform,
+    workDir: result.outputDir,
+    clipPrefix: "clip",
+    captionSize: changes.captionSize ?? clip.captionSize,
+    titleOverride: changes.title,
+  });
+  // Keep the original score unless the moment changed.
+  if (!changes.moment) rebuilt.score = clip.score;
+  rebuilt.exported = false;
+  result.clips[clipIndex - 1] = rebuilt;
+  if (changes.title) {
+    await makeThumbnail(result.localFile, rebuilt.start + rebuilt.duration / 2, rebuilt.title, rebuilt.thumbnail);
+  }
+  saveResult(result);
+  return rebuilt;
+}
+
+/** Run several inputs one after another (queue / batch). */
+export async function runQueue(
+  inputs: string[],
+  opts: Omit<PipelineOptions, "input">,
+): Promise<RunResult[]> {
+  const results: RunResult[] = [];
+  for (const input of inputs) {
+    results.push(await runPipeline({ ...opts, input }));
+  }
+  return results;
 }
 
 export function printProgress(stage: string, done: number, total: number): void {
