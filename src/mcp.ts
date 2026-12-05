@@ -18,14 +18,14 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { pickMoments, uniformSplit } from "./analyze.js";
 import { buildClip } from "./clip.js";
 import { loadConfig, platformById, VERSION } from "./config.js";
 import { resolveInput } from "./download.js";
-import { runPipeline } from "./pipeline.js";
+import { listProjects, runPipeline } from "./pipeline.js";
 import { transcribe } from "./transcribe.js";
 import type { ClipAsset, Moment, RunResult, Transcript } from "./types.js";
 import { probeDuration } from "./util.js";
@@ -211,19 +211,10 @@ server.tool(
   { limit: z.number().optional().describe("Max runs to list (default 5)") },
   async ({ limit }) => {
     try {
-      const cfg = loadConfig();
-      const dir = cfg.outputDir;
-      if (!existsSync(dir)) return text("No runs yet.");
-      const runs = readdirSync(dir)
-        .filter((d) => d.startsWith("run-") && existsSync(join(dir, d, "result.json")))
-        .sort()
-        .reverse()
-        .slice(0, limit ?? 5);
-      const out: RunResult[] = [];
-      for (const r of runs) {
-        out.push(JSON.parse(readFileSync(join(dir, r, "result.json"), "utf-8")) as RunResult);
-      }
-      return text(JSON.stringify(out, null, 2));
+      // listProjects() scans every folder with a result.json — including
+      // finished projects renamed from run-<timestamp> to their title slug.
+      const projects = listProjects(loadConfig().outputDir).slice(0, limit ?? 5);
+      return text(JSON.stringify(projects.map((p) => p.result), null, 2));
     } catch (e) {
       return errText(e);
     }

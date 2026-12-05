@@ -38,7 +38,7 @@
     "dev": "tsc -p tsconfig.json --watch",
     "mcp": "node dist/mcp.js",
     "start": "node dist/index.js",
-    "test": "node --test test/"
+    "test": "node test/mcp-smoke.mjs"
   },
   "types": "dist/index.d.ts",
   "version": "0.1.0",

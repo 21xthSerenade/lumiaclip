@@ -1,0 +1,441 @@
+# AGENTS.md — LumiaClip
+
+> **Read this file first.** It is the single source of truth for any AI agent
+> (Claude, ChatGPT, Muse, Gemini, any other agent) working on this repository.
+> Different agents think differently, so this file is written to be explicit:
+> if a step, value, or rule is stated here, follow it exactly. If something in
+> the code contradicts this file, the code is wrong until the file is updated
+> — do not silently "fix" the file to match the code. Ask the maintainer
+> (21xthSerenade) or open an issue instead.
+
+## 1. What LumiaClip is
+
+LumiaClip turns a long video into short vertical clips. Free and open source.
+Pipeline: **download/transcribe → find the best moments → cut 9:16 clips →
+burn in captions → generate title, description, SEO tags, thumbnail → export.**
+
+Three ways to use it:
+
+1. **CLI** — interactive `lumia` menu, or direct `lumia clip ...` commands.
+2. **Web UI (localhost)** — v0.2.0, not built yet. Do not start it in v0.1.0.
+3. **AI agent (MCP)** — the `lumiaclip-mcp` stdio server. The in-product AI
+   is called **Lumia Agent**. An agent with its own VM clones this repo,
+   runs `npm install`, and the MCP server auto-connects.
+
+## 2. What LumiaClip is NOT (hard rules)
+
+- **Not OpusClip.** Never copy OpusClip code, branding, name, assets, or
+  marketing copy. The *idea* (transcribe → find moments → cut → caption) is
+  general and is reimplemented here from scratch. All code and names are
+  original.
+- **No paid APIs.** Whisper runs locally (free). No OpenAI/Anthropic/Google
+  API keys are needed or used for the pipeline itself.
+- **No auto-posting in v0.1.0.** Never upload to TikTok/YouTube/Instagram.
+  Export files only; the user posts them.
+- **No virality scoring model in v0.1.0.** Clip scores are heuristic
+  (hook, complete thought, pace, energy). Do not claim a "viral score".
+- **No face-tracking reframe in v0.1.0.** Reframe is center-crop to 9:16.
+- **No copyrighted test material.** Test videos must be generated locally
+  (e.g. with ffmpeg `testsrc` + tone) or be public-domain/CC0. Never download
+  a random YouTube video "just to test".
+
+## 3. Tech stack (exact)
+
+| Layer | Choice | Why |
+|---|---|---|
+| Language | TypeScript 5.6, Node.js **>= 20**, ESM (`"type": "module"`) | One language for CLI + MCP + web later |
+| MCP | `@modelcontextprotocol/sdk` ^1.17.0, stdio transport | Official SDK; agents connect over stdio |
+| Video | **ffmpeg** via subprocess (never a native binding) | Available everywhere, scriptable |
+| Transcription | **faster-whisper** via `python/transcribe.py` (subprocess) | Free, local, word-timed; no API key |
+| Download | **yt-dlp** via subprocess | YouTube, Twitch, Kick, other streaming sites |
+| Runtime deps | Only `@modelcontextprotocol/sdk` | Everything else is Node built-ins + subprocesses |
+| Dev deps | `typescript`, `@types/node` | |
+
+**Subprocess rule:** ffmpeg, whisper, and yt-dlp are always called as
+external processes. Never add a native binding or a paid wrapper for them.
+If a subprocess is missing, the code must fall back and say so clearly
+(see §9), never crash silently and never pretend it worked.
+
+## 4. Repository map (every file has one job)
+
+```
+lumiaclip/
+├── AGENTS.md            # THIS FILE — how agents work on this repo
+├── SKILL.md             # How an AI agent USES LumiaClip (install, CLI, MCP)
+├── README.md            # User-facing docs: install, quickstart, MCP setup
+├── CHANGELOG.md         # One entry per release (see §13)
+├── LICENSE              # MIT
+├── package.json         # bins: lumia, lumiaclip, lumiaclip-mcp; scripts below
+├── tsconfig.json
+├── bin/
+│   ├── lumia.mjs        # CLI entry: `lumia` / `lumiaclip`
+│   └── lumiaclip-mcp.mjs # MCP server entry: `lumiaclip-mcp`
+├── src/
+│   ├── index.ts         # CLI entry point: parses `lumia` / `lumia clip ...` /
+│   │                    # `--help`, runs the interactive menu or direct mode
+│   ├── cli.ts           # Interactive menu, direct mode, settings, results screen
+│   ├── chat.ts          # In-CLI chat with Lumia Agent (corrections, instructions)
+│   ├── mcp.ts           # MCP server + 7 tools (see §12)
+│   ├── config.ts        # Defaults, platform presets, config file load/save
+│   ├── types.ts         # Shared types (LumiaConfig, PlatformPreset, RunResult, ...)
+│   ├── i18n.ts          # Program + content strings, EN default, ID available
+│   ├── download.ts      # Resolve input: local path OR social link via yt-dlp
+│   ├── transcribe.ts    # Whisper wrapper (calls python/transcribe.py)
+│   ├── analyze.ts       # Moment scoring + picking, uniform split
+│   ├── clip.ts          # ffmpeg cut/reframe/captions/thumbnails
+│   ├── metadata.ts      # Title, description, SEO tags
+│   ├── pipeline.ts      # Job orchestration: stages, queue, resume, export
+│   ├── preview.ts       # Terminal preview (large frames + open-in-player)
+│   ├── preview-server.ts# Tiny local server that serves clips to the browser
+│   ├── results.ts       # Results table + Download checkboxes + Create again
+│   ├── style.ts         # Terminal panels, colours, progress bar
+│   └── util.ts          # Small shared helpers
+├── python/
+│   └── transcribe.py    # faster-whisper entry point (word-timed JSON out)
+├── test/
+│   └── mcp-smoke.mjs    # MCP smoke test (run: npm test)
+└── docs/
+    └── DESIGN.md        # Web UI design direction (v0.2.0, reference only)
+```
+
+**File rules:**
+
+- One module = one job. Do not put ffmpeg calls in `cli.ts`; do not put
+  menu text in `pipeline.ts`.
+- New pipeline behaviour goes in `pipeline.ts` / the stage module, never in
+  the CLI layer. The CLI only asks, confirms, and displays.
+- All user-facing strings should go through `i18n.ts` (`t(lang, key)`).
+  Never hard-code a user-facing string in another module when a `StringKey`
+  exists. Note: some existing CLI labels (settings menu, results screen,
+  chat help text) are still plain English in the code — accepted tech debt,
+  not a pattern to copy. Program default language is **English**; content
+  languages are **en + id** (default en).
+
+## 5. Commands (exact — verify before changing)
+
+```bash
+npm install          # install deps
+npm run build        # tsc -p tsconfig.json  → dist/
+npm run dev          # tsc --watch
+npm start            # node dist/index.js     → interactive `lumia` menu
+npm run mcp          # node dist/mcp.js       → MCP stdio server
+npm test             # node test/mcp-smoke.mjs → MCP smoke test (lists tools,
+                 # runs clip_video on a sample video)
+```
+
+After `npm link` (or a global install), the bins are:
+
+- `lumia` and `lumiaclip` → `bin/lumia.mjs` (CLI)
+- `lumiaclip-mcp` → `bin/lumiaclip-mcp.mjs` (MCP server)
+
+**Build rule:** `npm run build` must pass with zero TypeScript errors before
+any commit. `npm test` must pass before any push. Never commit `dist/`
+changes by hand — it is build output.
+
+## 6. Configuration (exact defaults)
+
+Config file: `~/.config/lumiaclip/config.json`. Created on first run.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `programLanguage` | `"en"` | Language of the program UI itself (`en` or `id`) |
+| `contentLanguage` | `"en"` | Language of clip content (titles, tags, captions) |
+| `defaultPlatform` | `"tiktok"` | Platform preset used when none is chosen |
+| `defaultMode` | `"auto"` | Clip mode: `auto`, `30`, `60`, or `mixed` |
+| `outputDir` | `<cwd>/lumiaclip-output` | Where project folders are created |
+| `autoMaxClips` | `5` | Max clips in auto mode (1–10, set in Settings) |
+| `parallelJobs` | `1` | How many clips render at once (see warning below) |
+| `captionStyle` | `"highlight"` | `highlight` (word-by-word) or `classic` (bottom) |
+
+**Parallel warning:** when the user raises `parallelJobs`, the CLI must show
+a warning that it needs higher specs (CPU/RAM) and fast internet for link
+downloads. Default stays `1` (safe on any machine).
+
+## 7. Platform presets (exact values — do not guess)
+
+Defined in `src/config.ts` (`PLATFORMS`). All output is **9:16**.
+
+| Platform | id | Max clip (s) | Allowed lengths (s) | Default length (s) |
+|---|---|---|---|---|
+| TikTok | `tiktok` | 600 | 30, 60 | 30 |
+| YouTube Shorts | `shorts` | 180 | 30, 60 | 60 |
+| Instagram Reels | `reels` | 540 | 30, 60, 90 | 60 |
+| Custom | `custom` | 600 | 30, 60, 90 | 30 |
+
+**Rule:** the platform filter is chosen BEFORE clipping. Clip lengths follow
+the chosen platform's caps. `mixed` mode may mix 30 s and 60 s clips in one
+run when the platform allows both.
+
+## 8. Pipeline (exact stage order and rules)
+
+Stages, in order, persisted to disk after every stage and every clip
+(`pipeline.ts` — job state machine):
+
+```
+download → transcribe → analyse → clip → complete
+                                  ↘ failed (resume from here)
+```
+
+1. **download** — `download.ts: resolveInput()`. Input is a local file path
+   (desktop drag & drop into the terminal; the CLI cannot upload files) or a
+   social-media link (YouTube, Twitch, Kick, other streaming sites) downloaded
+   with yt-dlp. Output: a local video file path.
+2. **transcribe** — `transcribe.ts` → `python/transcribe.py` (faster-whisper).
+   Output: word-timed transcript segments. If Whisper is unavailable, return
+   an empty transcript with `fromWhisper=false` and a fallback note — never
+   fake a transcript.
+3. **analyse** — `analyze.ts: pickMoments()`. Score transcript segments for
+   clip-worthiness: hook (first 3 s), complete thought, pace, energy. Pick
+   the best **non-overlapping** moments of the target length. Also compute a
+   **hook score** (first 3 seconds of each clip) shown next to the clip score.
+4. **clip** — `clip.ts: buildClip()`. ffmpeg: center-crop to 9:16, burn in
+   word-timed captions (when a transcript exists), write `.srt` alongside.
+   Clips are built into a **staging area first**; they are only exported
+   after the user confirms in the preview step (interactive CLI). Direct
+   mode and MCP export everything without the preview step.
+5. **complete / failed** — job state is saved; a failed/interrupted job
+   **resumes from the failed clip**, never from the start.
+
+**Fixed-length split rule (uniformSplit):** when the user picks a fixed
+length, the video is split into full-length clips plus one remainder clip.
+Example, exact: a 1:40 (100 s) video with 30 s chosen =
+**4 × 30 s + 1 × 20 s**. Never drop the remainder, never pad it.
+
+**Auto mode:** the AI decides how many clips one video yields
+(default max 5, `autoMaxClips`). Moments must not overlap.
+
+### 8.1 Captions and safe zone (exact)
+
+- Caption styles: `highlight` = word-by-word highlight (TikTok style);
+  `classic` = bottom captions. Both stay inside the **universal safe zone**.
+- Universal safe zone (one zone for ALL platforms — TikTok, Shorts, IG
+  Reels, FB Reels; no per-platform setup), defined as `SAFE_ZONE` in
+  `src/clip.ts` on the **720×1280** frame:
+  - left **8% (58 px)**, right **82% (590 px)** — clear of the right-side
+    action buttons (like / comment / share rail) and the left edge;
+  - top **14% (179 px)**, bottom **70% (896 px)** — clear of the top UI and
+    the bottom bar (description, buttons, progress bar).
+  - `highlight` captions are vertically centred in the middle band (ASS
+    Alignment 5, karaoke `\k` tags, spoken word yellow, rest white).
+  - `classic` captions are bottom-centre (Alignment 2) raised onto the
+    safe-zone bottom edge (`MarginV = 1280 − 896 = 384`).
+  - The thumbnail title box sits inside the same band (drawbox y=700,
+    height=180, text y=730 on the 720×1280 canvas).
+  Never place text at the right edge or the bottom edge.
+- Every clip also exports a **.srt** subtitle file (same name as the clip)
+  so the user can edit captions in CapCut or similar.
+- Caption size: default **44 px**, adjustable in chat in steps of 8 px
+  (min 28, max 64) — see §11.
+
+**Scoring formulas (exact, `src/analyze.ts`):**
+
+- **Clip score (0–100), `scoreSegment()`:** base 40; complete thought
+  (8–45 words) +15; lively pace (120–200 wpm) +10; hook words +7 each
+  (max +15); asks a question +8; energetic markers +5 each (max +10);
+  too short (< 4 words) −15; slow pace (< 70 wpm) −8; very long segment
+  (> 25 s) −10. Segments scoring **≥ 45** are moment candidates.
+- **Hook score (0–100), `scoreHook()`:** strength of the clip's **first
+  3 seconds** (stay vs scroll). Base 50; first word is a question word
+  (why/what/how/who/when/where/which, or kenapa/apa/bagaimana/siapa/kapan/
+  di mana) +15; a question is asked in the first 3 s +10; a hook word
+  appears +10; the first sentence is short (≤ 8 words) +10; a number
+  appears +5; no words at all in the first 3 s −15 (silence / music-only
+  opening scores 35, "Weak"). Labels: ≥ 75 **Strong**, ≥ 55 **Good**,
+  otherwise **Weak**. Shown next to the clip score everywhere
+  (`ClipAsset.hookScore` / `hookLabel`).
+
+### 8.2 Metadata and thumbnails (exact)
+
+- `metadata.ts`: `makeTitle()` (from clip transcript text), `makeDescription()`,
+  `makeTags()` (SEO tags, language-aware en/id, platform-aware).
+- Thumbnails: `clip.ts: makeThumbnail()` — best frame with the title
+  overlaid, inside the safe zone. **Two thumbnail options per clip**
+  (1 = middle frame, 2 = early frame at 25% into the clip); the user picks
+  one in the CLI preview step or in chat (`use thumbnail 2`, a path swap,
+  no re-render). MCP returns both thumbnails in the `ClipAsset`
+  (`thumbnail` = chosen, `thumbnailAlt` = the other) and the caller picks.
+
+### 8.3 Project folders (exact)
+
+Every video job gets its own project folder under `outputDir`, named from a
+summary of that project's clip titles. A project can be reopened later
+(`View last results` / `list_results`) to change settings and re-export
+without re-processing from scratch. Never write loose clips into the repo
+root or the user's home directory.
+
+## 9. Error handling (exact — this is a core feature, not an afterthought)
+
+Every failure has a **fallback + a clear notification** stating exactly
+what failed. Rules:
+
+- Never crash with a bare stack trace as the only output. Print
+  `Error: <what failed>` and, when a fallback exists, `Fallback: <what to
+  do instead>`.
+- Download blocked (yt-dlp fails, site blocks downloads): tell the user the
+  link could not be downloaded and to provide the file directly instead.
+  The link input is kept because it is sometimes useful — do not remove it.
+- Whisper missing: transcribe returns an empty transcript with
+  `fromWhisper=false`; clipping still works on uniform split (fixed-length
+  mode), and the user is told transcription was skipped.
+- Whisper failing with `MaxRetryError ... huggingface.co ... SSLError`
+  even though the model is cached: transient proxy/network flake.
+  faster-whisper still contacts the HuggingFace API for a revision check
+  even with a cached model (`~/.cache/huggingface/hub/models--Systran--
+  faster-whisper-tiny`). Just re-run — the next attempt usually succeeds.
+  The job is not lost: the fallback cuts equal-split clips and records the
+  warning in `result.json`. Do not "fix" this by deleting the cache.
+- ffmpeg missing: hard error — the spawn fails with
+  `Could not run ffmpeg: spawn ffmpeg ENOENT` (from `runCmd()` in
+  `src/util.ts`); nothing can render. There is no dedicated "install
+  ffmpeg" message in v0.1.0; install ffmpeg and run again.
+- A failed clip in the **interactive** queue does not kill the queue:
+  mark it failed, continue with the rest, report it at the end. (Direct
+  mode is different: `runQueue()` has no per-input catch, so the first
+  failed input aborts the run and direct mode exits 1 — see §10.)
+- Direct mode (`lumia clip ...`) exits `0` on success, `1` on error, and
+  prints `Error:` + `Fallback:` to stderr.
+
+## 10. CLI (exact)
+
+Interactive menu (`lumia`, no args). Menu items, in order:
+
+1. **Clip a video** — pick input (file path or link) → platform → mode
+   (auto / 30 / 60 / mixed) → language → **summary of all choices shown
+   before running** → progress bar **with percentage** → results screen.
+2. **View last results** — reopen a project (see §8.3).
+3. **Chat with Lumia Agent** — in-CLI chat (see §11).
+4. **Change Language** — program language, English default.
+5. **Settings** — defaults, output folder, parallel jobs (with warning),
+   caption style.
+6. **Help** — what LumiaClip does, each menu item, direct-mode examples.
+7. **Connect AI Agent** — prints the exact MCP config for Claude/Cursor/
+   other agents plus the VM install steps (clone repo → `npm install` →
+   MCP auto-connects). Text is in `cli.ts: printConnectInfo()`.
+8. **Exit**.
+
+**Direct mode (exact syntax):**
+
+```
+lumia clip <input...> [--platform tiktok|shorts|reels|custom]
+                      [--mode auto|30|60|mixed]
+                      [--lang en|id]
+                      [--length N]
+                      [--caption-style highlight|classic]
+```
+
+Multiple inputs = queue (processed in order). Direct mode is
+non-interactive: it exports everything, no preview step. Exit code `0`/`1`.
+
+**Results screen (exact flow, `results.ts`):**
+
+1. Table of clips, one row per clip: **title, description, duration,
+   timestamp, file size, hook score + label**. Rejected clips are marked
+   "(not exported)".
+2. User picks a clip and presses Enter → preview opens in the **browser**
+   (served by the tiny local `preview-server.ts`). Preview is LARGE, never
+   a tiny thumbnail. CLI preview itself is large still frames + clip info,
+   with one-key open in the system video player — a terminal cannot play
+   smooth video like a GUI; say so in the README, do not pretend otherwise.
+3. After checking, the user chooses: **Download** / **Create again** /
+   **Back to menu**.
+4. Download opens a **checkbox list, default UNCHECKED for every clip**,
+   plus a **Select All** option. Only checked clips are downloaded on
+   confirm.
+5. The queue is always visible (pending / running / done).
+
+**Local vs VM (exact):** clips live wherever LumiaClip runs. Local run =
+files on the user's own device, browser preview opens local files. Agent/VM
+run = files on the VM; the agent shares preview/download access from there.
+Document both paths; never assume one.
+
+## 11. In-CLI chat with Lumia Agent (exact commands)
+
+`chat.ts` — the user talks to Lumia Agent inside the CLI to correct and
+instruct. Supported intents (English and Indonesian):
+
+- `"use thumbnail 2"` / `"use the other thumbnail"` / `"pakai thumbnail 2"`
+  → switch that clip's thumbnail (`swapThumbnail()`).
+- `"use highlight captions"` / `"use classic captions"` (also `klasik` /
+  `biasa`) → switch caption style and re-render.
+- `"use the second-best moment for clip N"` / `"pakai momen terbaik kedua"`
+  → replace clip N's moment with the next-best non-overlapping moment
+  (`rebuildClip()`). If no transcript exists, say so; if no other good
+  moment exists, say so.
+- `"make clip N 60 seconds"` / `"klip N jadi 60 detik"` → rebuild clip N
+  at the new length (10–300 s).
+- `"change the title of clip N to X"` / `"ganti judul klip N jadi X"` →
+  new title + regenerated thumbnail.
+- `"regenerate the thumbnail (of clip N)"` / `"buat ulang thumbnail"` →
+  rebuild the clip (thumbnail regenerated).
+- `"preview clip N"` / `"preview klip N"` → large frame preview of that clip.
+- `"show clips"` / `"lihat klip"` → list clips with score + hook score.
+- `"export"` / `"export semua"` → confirm (export) all remaining clips.
+- `"help"` / `"bantuan"` → list the intents above.
+- `"quit"` / `"keluar"` → leave the chat.
+- Caption size up/down in steps of 8 px (min 28, max 64).
+- Anything else → a plain-language reply explaining what Lumia Agent can
+  do here (list the intents above). Never invent a capability.
+
+## 12. MCP server (exact tool list)
+
+Server name `lumiaclip`, version = `VERSION` in `config.ts` (currently
+`0.1.0`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
+Seven tools, in `src/mcp.ts`:
+
+| Tool | Purpose |
+|---|---|
+| `download_video` | Resolve a file path or social link (yt-dlp) → local file path. Params: `input` |
+| `transcribe_video` | Local Whisper (faster-whisper) → word-timed transcript; empty + `fromWhisper=false` fallback when unavailable. Params: `file`, `language?` (`en`/`id`/`auto`, default `auto`) |
+| `analyse_moments` | Score transcript segments, pick best non-overlapping moments. Params: `transcript`, `targetLength` (default 30), `maxClips` (default 5) |
+| `cut_clips` | Cut vertical 9:16 clips for given moments, captions burned in. Params: `file`, `moments`, `transcript?`, `platform?` (default `tiktok`), `language?` (default `en`), `captionStyle?` (`highlight`/`classic`) |
+| `clip_assets` | Title, description, SEO tags, thumbnail for one clip. Params: `file`, `atSeconds`, `text`, `language?` (default `en`), `platform?` (default `tiktok`), `outputPath` |
+| `list_results` | List saved projects/results (newest first, via `listProjects()` — includes finished projects renamed to their title slug). Params: `limit?` (default 5) |
+| `clip_video` | End-to-end: input → finished clips (all stages in one call). Params: `input`, `platform?`, `mode?`, `language?`, `captionStyle?` |
+
+**MCP rules:** tools return structured data, never a bare file dump. Every
+tool that can fail returns the fallback + a plain-language error, same as
+§9. Do not add a tool that uploads or posts anywhere. Do not add a tool
+that needs an API key.
+
+## 13. Releases (Cantarella style — one feature, one commit)
+
+- **One feature per commit, one feature per release step.** Never dump
+  many features in one commit. Commit messages are short and state the
+  feature (e.g. `v0.1.0 CLI + pipeline + MCP server: ...`).
+- Every release updates `CHANGELOG.md` with an entry for that version.
+- Versioning: `0.1.0` (MVP) → `0.2.0` (web UI) → `1.0.0` when the CLI +
+  MCP + web UI are all stable. Patch bumps for fixes only.
+- Before a release: `npm run build` clean, `npm test` green, and an
+  end-to-end test on a locally generated video (see §14).
+
+## 14. Verification (do this before claiming anything works)
+
+1. `npm run build` — zero errors.
+2. `npm test` — green.
+3. End-to-end: generate a test video locally **with a voice track** (a
+   tone-only video has no speech, so Whisper finds nothing and the run
+   falls back to equal split with no captions — that exercises the
+   fallback, not the caption path). E.g. `testsrc2` video + a narrated
+   audio track, then run
+   `lumia clip <file> --platform tiktok --mode auto`, confirm: clips exist
+   in the project folder (named from the clip titles), 9:16, captions
+   burned in, `.srt` present, title/ description/tags present, 2
+   thumbnails per clip, `result.json` present, hook score shown.
+4. Interruption test: kill a run mid-clip, re-run, confirm it resumes from
+   the failed clip.
+5. Report honestly: what passed, what failed, what is not done. Never claim
+   a feature works if it was not run.
+
+## 15. DO / DO NOT
+
+**Do:** small commits; update CHANGELOG.md per release; put new strings in
+`i18n.ts`; keep the universal safe zone; keep fallbacks + clear errors;
+keep the CLI clean (panels, progress %, visible queue); keep AGENTS.md and
+SKILL.md in sync with the code — when behaviour changes, update both files
+in the same commit.
+
+**Do not:** copy OpusClip anything; add paid APIs; add auto-posting;
+change platform preset values without a reason in the commit message;
+rename MCP tools (agents depend on them); rename CLI flags; commit `dist/`
+by hand; commit `node_modules/`; leave a section of AGENTS.md or SKILL.md
+as a stub or "TODO".
