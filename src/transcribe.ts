@@ -129,11 +129,17 @@ function whisperCppToTranscript(raw: WhisperCppJson, fallbackLang: string): Tran
   for (const seg of raw.transcription ?? []) {
     const start = msToSec(seg.offsets?.from) ?? 0;
     const end = msToSec(seg.offsets?.to) ?? start;
-    const text = (seg.text ?? "").trim();
+    // Strip stray opening/closing quote artifacts whisper.cpp sometimes
+    // emits at segment edges; the words themselves are unaffected.
+    const text = (seg.text ?? "").trim().replace(/^[“”"']+|[“”"']+$/g, "").trim();
     if (end <= start && text === "") continue;
     const tokens = (seg.tokens ?? []).filter((tok) => {
       const t = (tok.text ?? "").trim();
-      return t !== "" && !/^\[.*\]$/.test(t);
+      // Drop special tokens ([_BEG_] etc.) and punctuation-only tokens
+      // (".", ",", "?") — whisper.cpp emits them as separate tokens, and
+      // they would otherwise render as stray karaoke words in captions.
+      // The segment text still carries the punctuation.
+      return t !== "" && !/^\[.*\]$/.test(t) && /[\p{L}\p{N}]/u.test(t);
     });
     const words: TranscriptWord[] = [];
     const timed = tokens.filter((tok) => msToSec(tok.offsets?.from) !== null && msToSec(tok.offsets?.to) !== null);
@@ -275,7 +281,11 @@ export async function transcribe(
           : await transcribeWithWhisperCpp(mediaFile, workDir, lang, model);
       return { transcript, backend: b };
     } catch (e) {
-      errors.push(e instanceof Error ? e.message : String(e));
+      // Keep only the last line: subprocess failures carry a raw traceback,
+      // and the user should see the reason, not the stack.
+      const msg = e instanceof Error ? e.message : String(e);
+      const lines = msg.split("\n").map((l) => l.trim()).filter(Boolean);
+      errors.push(lines[lines.length - 1] ?? msg);
     }
   }
   return {
