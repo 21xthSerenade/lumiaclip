@@ -371,9 +371,12 @@ non-interactive: it exports everything, no preview step. Exit code `0`/`1`.
    timestamp, file size, hook score + label**. Rejected clips are marked
    "(not exported)". On a narrow terminal (under 100 columns) the table
    switches to one stacked block per clip so nothing wraps into a mess.
-   Every screen clears the terminal when it opens and shows a breadcrumb
-   (`LumiaClip › Results`, `LumiaClip › Menu`, ...) so the user always
-   knows where they are and can get back (`m` or Enter = Back to menu).
+   Every screen clears the terminal when it opens — visible screen AND
+   scrollback (`[2J[3J[H`, see `style.ts: clearScreen()`) — and shows a
+   breadcrumb (`LumiaClip › Results`, `LumiaClip › Menu`, ...) so the user
+   always knows where they are and can get back (`m` or Enter = Back to
+   menu). The queue panel and the clip preview step also re-render on a
+   clean screen instead of stacking panels.
 2. User picks a clip and presses Enter → preview opens in the **browser**
    (served by the tiny local `preview-server.ts`). Preview is LARGE, never
    a tiny thumbnail. CLI preview itself is large still frames + clip info,
@@ -422,7 +425,7 @@ instruct. Supported intents (English and Indonesian):
 ## 12. MCP server (exact tool list)
 
 Server name `lumiaclip`, version = `VERSION` in `config.ts` (currently
-`0.1.3`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
+`0.1.4`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
 Seven tools, in `src/mcp.ts`:
 
 | Tool | Purpose |

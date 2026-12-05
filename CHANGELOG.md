@@ -3,6 +3,19 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.4] - 2026-12-05
+
+### Fixed
+- **Terminal is now cleaned totally** (`src/style.ts: clearScreen()`):
+  the clear sequence is now `[2J[3J[H`, which wipes the scrollback too.
+  A plain `[2J` left the old output above the new screen, so running
+  `lumia` still showed leftovers on top. Every screen transition uses it.
+- **Queue panel no longer stacks** (`src/cli.ts: printQueue()`): the queue
+  is a status refresh, so it clears the screen and re-renders one current
+  queue (with a `LumiaClip › Clip a video › Queue` breadcrumb) instead of
+  appending a full panel on every status change. Same for the clip preview
+  step: one clip on screen at a time.
+
 ## [0.1.3] - 2026-12-05
 
 ### Added

@@ -123,15 +123,24 @@ async function pickNumber(rl: RL, prompt: string, options: string[]): Promise<nu
  * player, then confirm or reject it before export. */
 async function previewAndExport(rl: RL, result: RunResult, cfg: LumiaConfig): Promise<RunResult> {
   const lang = cfg.programLanguage;
-  console.log(`\n${panel(t(lang, "previewTitle"), [
+  console.log(`${breadcrumb("Clip a video › Preview")}\n`);
+  console.log(`${panel(t(lang, "previewTitle"), [
     `Source: ${result.source} (${formatSeconds(result.duration)})`,
     "Review each clip as much as you want, then confirm (Y) or reject (n).",
     "Press (o) to open the clip in your video player.",
     "Rejected clips stay in the run folder but are not exported.",
   ])}`);
   const confirmed: number[] = [];
+  // One clip on screen at a time: clear before every clip except the
+  // first, so the intro panel above stays readable until then.
+  let firstScreen = true;
   for (const clip of result.clips) {
     for (;;) {
+      if (!firstScreen) {
+        clearScreen();
+        console.log(`${breadcrumb("Clip a video › Preview")}\n`);
+      }
+      firstScreen = false;
       const frame = await renderFramePreview(clip.file, clip.duration / 2);
       console.log(`\n${bold(`#${clip.index}`)}  score ${clip.score}  hook ${clip.hookScore ?? "?"} (${clip.hookLabel ?? ""})  ${formatSeconds(clip.start)}-${formatSeconds(clip.end)} (${Math.round(clip.duration)}s)`);
       console.log(frame);
@@ -167,13 +176,17 @@ async function previewAndExport(rl: RL, result: RunResult, cfg: LumiaConfig): Pr
   return final;
 }
 
-/** Print the queue with per-item status: done / running / pending. */
+/** Print the queue with per-item status: done / running / pending.
+ *  This is a status refresh, so the screen is cleared first — the user
+ *  sees one current queue, never the same panel stacked on every update. */
 function printQueue(sources: string[], statuses: Array<"pending" | "running" | "done" | "failed">, lang: ProgramLanguage): void {
+  clearScreen();
+  console.log(`${breadcrumb("Clip a video › Queue")}\n`);
   const lines = sources.map((s, i) => {
     const mark = statuses[i] === "done" ? green("✓ done") : statuses[i] === "running" ? teal("▶ running") : statuses[i] === "failed" ? fail("failed") : dim("○ pending");
     return `  ${i + 1}. ${s}  ${mark}`;
   });
-  console.log(`\n${panel(t(lang, "queueStatus"), lines)}`);
+  console.log(`${panel(t(lang, "queueStatus"), lines)}`);
 }
 
 async function clipFlow(rl: RL, cfg: LumiaConfig): Promise<"menu" | "again"> {

@@ -37,13 +37,14 @@ export function termWidth(): number {
   return typeof w === "number" && w > 0 ? w : 80;
 }
 
-/** Clear the whole terminal and move the cursor home. No-op when output is
- *  not a TTY (piped output stays intact). Every screen transition calls
- *  this first, so the user always sees one screen, never a pile of old
- *  panels — on a narrow phone terminal the old output never scrolls away
- *  on its own. */
+/** Clear the whole terminal and move the cursor home — visible screen AND
+ *  the scrollback (`[3J`), so nothing old stays above the new screen.
+ *  A plain `[2J` leaves the old output in the scrollback, which on a phone
+ *  reads as "the terminal was not cleaned". No-op when output is not a
+ *  TTY (piped output stays intact). Every screen transition calls this
+ *  first, so the user always sees one screen, never a pile of old panels. */
 export function clearScreen(): void {
-  if (process.stdout.isTTY) process.stdout.write("\x1b[2J\x1b[H");
+  if (process.stdout.isTTY) process.stdout.write("\x1b[2J\x1b[3J\x1b[H");
 }
 
 /** One-line location breadcrumb, e.g. "LumiaClip › Results", so the user
