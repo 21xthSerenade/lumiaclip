@@ -102,7 +102,7 @@ install yt-dlp in a venv, then pick the transcription backend. **On Python
 wheel for 3.14 and fails to build from source), so the scripts skip it and
 go straight to the **whisper.cpp route**: build whisper.cpp from source
 (~5 min) and download the `tiny` model (~75 MB). There is no prebuilt
-whisper.cpp binary for Android/Bionic libc, so building from source is the
+whisper.cpp binary for Android (Bionic libc), so building from source is the
 only path there. The scripts end by running `lumia doctor` so you see the
 result in one table.
 

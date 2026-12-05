@@ -461,7 +461,7 @@ that needs an API key.
 6. Report honestly: what passed, what failed, what is not done. Never claim
    a feature works if it was not run.
 
-### 14.1 Workflow: this VM builds, Kali Linux on-device testing is acceptance
+### 14.1 Workflow: this VM builds, Kali Linux (ARM) on-device testing is acceptance
 
 **Rule (Arief, 2026-12-05): ALL acceptance testing runs on Kali Linux (ARM)
 (his phone). This VM is for BUILDING only.** If something fails in testing
