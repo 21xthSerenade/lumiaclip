@@ -3,6 +3,56 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.13] - 2026-12-05
+
+### Added
+- **MCP over HTTP (Streamable HTTP + Bearer token)** (`src/mcp-http.ts`,
+  `bin/lumiaclip-mcp-http.mjs`): the same 7 MCP tools, now reachable
+  by a remote agent over HTTPS through a tunnel (e.g. cloudflared)
+  instead of stdio only. Start: `lumiaclip-mcp-http` (or
+  `npm run mcp-http`).
+  - Binds **127.0.0.1 only** (hardcoded `MCP_HTTP_HOST`), port from
+    config `mcpHttpPort` (default **8788**). Never 0.0.0.0; expose it
+    only via a tunnel or a reverse proxy on the same machine.
+  - **Bearer token required** on every `/mcp` request
+    (constant-time compare); no/wrong token → 401, and the request
+    never reaches the MCP transport. Token = config `mcpHttpToken`,
+    generated (crypto.randomBytes, 64 hex chars) on first start when
+    missing, saved to the config file, never printed. Rotate: delete
+    the key from the config file and restart.
+  - Sessions are stateful (one MCP server + transport per MCP
+    session id, SDK `StreamableHTTPServerTransport`, cleaned up on
+    close). `GET /health` is unauthenticated on purpose (up +
+    version only).
+  - No new tools, no renamed tools: the HTTP server is built from
+    the same `createMcpServer()` factory as the stdio server
+    (`src/mcp.ts` refactor), so the two transports can never drift
+    apart. The stdio server's behaviour is unchanged.
+- **Config file is now mode 600** (`src/config.ts`, `saveConfig`):
+  the file holds tokens (`relayToken`, `mcpHttpToken`), so it is
+  written private. An existing file's permissions are tightened to
+  600 on the next save.
+
+### Verified (VM only, 2026-12-05)
+- `npm run build` clean; `npm test` green (stdio MCP smoke: 1 clip,
+  score 79, same sunlight title — the `mcp.ts` factory refactor did
+  not change stdio behaviour).
+- **HTTP loop test** (`test/mcp-http-smoke.mjs`): server on
+  127.0.0.1:18788 (isolated temp HOME, known test token) — no token
+  → 401, wrong token → 401, SDK StreamableHTTP client with the right
+  token → 7 tools (same names), `list_results` call OK. A non-loopback
+  interface (198.19.0.2) → connection refused (loopback-only proven).
+- **Token auto-generation**: server started with no token in config
+  → generated one, saved it to the config file (mode 600), and the
+  log contains no token value.
+
+### Known behaviour / still needs phone acceptance
+- The loop test ran on the VM (simulated phone). Still unproven: the
+  real phone running `lumiaclip-mcp-http` in proot, reached through a
+  cloudflared tunnel, with a remote MCP client (Hoshilily) calling
+  the tools. The tunnel + named-tunnel + token sync steps are the
+  maintainer's side.
+
 ## [0.1.12] - 2026-12-05
 
 ### Added

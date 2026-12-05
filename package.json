@@ -3,7 +3,8 @@
   "bin": {
     "lumia": "./bin/lumia.mjs",
     "lumiaclip": "./bin/lumia.mjs",
-    "lumiaclip-mcp": "./bin/lumiaclip-mcp.mjs"
+    "lumiaclip-mcp": "./bin/lumiaclip-mcp.mjs",
+    "lumiaclip-mcp-http": "./bin/lumiaclip-mcp-http.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.17.0"
@@ -37,10 +38,11 @@
     "build": "tsc -p tsconfig.json",
     "dev": "tsc -p tsconfig.json --watch",
     "mcp": "node dist/mcp.js",
+    "mcp-http": "node dist/mcp-http.js",
     "start": "node dist/index.js",
-    "test": "node test/mcp-smoke.mjs"
+    "test": "node test/mcp-smoke.mjs && node test/mcp-http-smoke.mjs"
   },
   "types": "dist/index.d.ts",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "type": "module"
 }

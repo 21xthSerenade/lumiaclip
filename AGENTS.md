@@ -18,9 +18,11 @@ Three ways to use it, plus the relay:
 
 1. **CLI** — interactive `lumia` menu, or direct `lumia clip ...` commands.
 2. **Web UI (localhost)** — v0.2.0, not built yet. Do not start it in v0.1.0.
-3. **AI agent (MCP)** — the `lumiaclip-mcp` stdio server. The in-product AI
-   is called **Lumia Agent**. An agent with its own VM clones this repo,
-   runs `npm install`, and the MCP server auto-connects.
+3. **AI agent (MCP)** — the `lumiaclip-mcp` stdio server, or
+   `lumiaclip-mcp-http` (v0.1.13) for a remote agent over HTTPS via a
+   tunnel. The in-product AI is called **Lumia Agent**. An agent with
+   its own VM clones this repo, runs `npm install`, and the MCP server
+   auto-connects.
 4. **Agent Relay (v0.1.12)** — free-form chat with Hoshilily (the cloud
    agent) from inside the CLI chat: the phone hosts a mailbox server, the
    VM polls it with the `lumia-relay` hook, a worker reasons and sends back
@@ -51,7 +53,7 @@ Three ways to use it, plus the relay:
 | Layer | Choice | Why |
 |---|---|---|
 | Language | TypeScript 5.6, Node.js **>= 20**, ESM (`"type": "module"`) | One language for CLI + MCP + web later |
-| MCP | `@modelcontextprotocol/sdk` ^1.17.0, stdio transport | Official SDK; agents connect over stdio |
+| MCP | `@modelcontextprotocol/sdk` ^1.17.0, stdio + Streamable HTTP transports | Official SDK; agents connect over stdio locally, or over HTTPS via a tunnel (v0.1.13, Bearer token) |
 | Video | **ffmpeg** via subprocess (never a native binding) | Available everywhere, scriptable |
 | Transcription | **faster-whisper** via `python/transcribe.py` (subprocess), **whisper.cpp** binary via `src/transcribe.ts` (subprocess) | Free, local, word-timed; no API key. Auto-select: faster-whisper → whisper.cpp → no-transcriber fallback. Override: `LUMIA_TRANSCRIBER=faster-whisper\|whisper-cpp\|none`. When the faster-whisper model is already cached, transcription runs with `HF_HUB_OFFLINE=1` so the HuggingFace revision check never stalls on a slow proxy (proven: 1m57s → ~10s on the VM); when not cached yet, offline mode stays off so the first download works |
 | Download | **yt-dlp** via subprocess | YouTube, Twitch, Kick, other streaming sites |
@@ -72,11 +74,12 @@ lumiaclip/
 ├── README.md            # User-facing docs: install, quickstart, MCP setup
 ├── CHANGELOG.md         # One entry per release (see §13)
 ├── LICENSE              # MIT
-├── package.json         # bins: lumia, lumiaclip, lumiaclip-mcp; scripts below
+├── package.json         # bins: lumia, lumiaclip, lumiaclip-mcp, lumiaclip-mcp-http; scripts below
 ├── tsconfig.json
 ├── bin/
 │   ├── lumia.mjs        # CLI entry: `lumia` / `lumiaclip`
-│   └── lumiaclip-mcp.mjs # MCP server entry: `lumiaclip-mcp`
+│   ├── lumiaclip-mcp.mjs # MCP server entry: `lumiaclip-mcp`
+│   └── lumiaclip-mcp-http.mjs # MCP server entry (HTTP): `lumiaclip-mcp-http`
 ├── src/
 │   ├── index.ts         # CLI entry point: parses `lumia` / `lumia clip ...` /
 │   │                    # `--help`, runs the interactive menu or direct mode
@@ -85,7 +88,8 @@ lumiaclip/
 │   ├── relay.ts         # Agent Relay v0.1.12: phone-side mailbox server +
 │   │                    # client (online chat), tool-call executor, pending prompts
 │   ├── doctor.ts        # `lumia doctor`: dependency checks + plain-language fixes
-│   ├── mcp.ts           # MCP server + 7 tools (see §12)
+│   ├── mcp.ts           # MCP server + 7 tools (see §12); createMcpServer() factory
+│   ├── mcp-http.ts      # MCP server over HTTP (Streamable HTTP + Bearer token, see §12)
 │   ├── config.ts        # Defaults, platform presets, config file load/save
 │   ├── types.ts         # Shared types (LumiaConfig, PlatformPreset, RunResult, ...)
 │   ├── i18n.ts          # Program + content strings, EN default, ID available
@@ -135,6 +139,7 @@ npm run build        # tsc -p tsconfig.json  → dist/
 npm run dev          # tsc --watch
 npm start            # node dist/index.js     → interactive `lumia` menu
 npm run mcp          # node dist/mcp.js       → MCP stdio server
+npm run mcp-http     # node dist/mcp-http.js  → MCP server over HTTP (loopback, Bearer token)
 npm test             # node test/mcp-smoke.mjs → MCP smoke test (lists tools,
                  # runs clip_video on a sample video)
 ```
@@ -143,6 +148,7 @@ After `npm link` (or a global install), the bins are:
 
 - `lumia` and `lumiaclip` → `bin/lumia.mjs` (CLI)
 - `lumiaclip-mcp` → `bin/lumiaclip-mcp.mjs` (MCP server)
+- `lumiaclip-mcp-http` → `bin/lumiaclip-mcp-http.mjs` (MCP server over HTTP)
 
 **Build rule:** `npm run build` must pass with zero TypeScript errors before
 any commit. `npm test` must pass before any push. Never commit `dist/`
@@ -164,6 +170,8 @@ Config file: `~/.config/lumiaclip/config.json`. Created on first run.
 | `captionStyle` | `"highlight"` | Caption preset: `highlight`, `neon`, `pop`, `classic`, `minimal` |
 | `captionOffsetMs` | `0` | Caption timing shift in ms (-500 to 500) |
 | `relayToken` | *(none)* | Agent Relay token (v0.1.12, opt-in). Random hex, set once; the phone's mailbox server requires it as `Authorization: Bearer <token>`. Never commit it, never print it. The VM copy lives at `~/lumiaclip-relay/token` (mode 600). There is no `relayUrl` key: the phone never connects to the VM (the VM cannot receive inbound connections), so the URL is not configurable. |
+| `mcpHttpPort` | `8788` | MCP-over-HTTP port (v0.1.13). The `lumiaclip-mcp-http` server listens on 127.0.0.1 only, on this port. |
+| `mcpHttpToken` | *(none)* | MCP-over-HTTP bearer token (v0.1.13). Generated on first start of `lumiaclip-mcp-http` when missing (random hex); the remote client must present it as `Authorization: Bearer <token>` on every request. Never commit it, never print it. The config file itself is mode 600. |
 
 **Parallel warning:** when the user raises `parallelJobs`, the CLI must show
 a warning that it needs higher specs (CPU/RAM) and fast internet for link
@@ -540,7 +548,7 @@ Full design + build status: `docs/relay-design.md`.
 ## 12. MCP server (exact tool list)
 
 Server name `lumiaclip`, version = `VERSION` in `config.ts` (currently
-`0.1.12`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
+`0.1.13`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
 Seven tools, in `src/mcp.ts`:
 
 | Tool | Purpose |
@@ -557,6 +565,36 @@ Seven tools, in `src/mcp.ts`:
 tool that can fail returns the fallback + a plain-language error, same as
 §9. Do not add a tool that uploads or posts anywhere. Do not add a tool
 that needs an API key.
+
+### MCP over HTTP (v0.1.13, remote access)
+
+Same 7 tools, same names, same behaviour — the HTTP server is built
+from the same `createMcpServer()` factory as the stdio server, so the
+two transports can never drift apart. Entry
+`bin/lumiaclip-mcp-http.mjs` (`npm run mcp-http`), server
+`src/mcp-http.ts`.
+
+- Binds **127.0.0.1 only** (hardcoded `MCP_HTTP_HOST`), port from
+  config `mcpHttpPort` (default **8788**). Never 0.0.0.0. Expose it
+  from outside only through a tunnel (e.g. cloudflared) or a reverse
+  proxy on the same machine.
+- **Bearer token required** on every request to `/mcp`
+  (`Authorization: Bearer <token>`, constant-time compare). No token
+  or a wrong token gets **401** and never reaches the MCP transport.
+  Token = config `mcpHttpToken`; generated (crypto.randomBytes, 64
+  hex chars) on first start when missing, saved to the config file
+  (mode 600), never printed anywhere. Rotate: delete the key from
+  the config file and restart.
+- Sessions are stateful: one MCP server + transport per MCP session
+  id (SDK `StreamableHTTPServerTransport`), cleaned up on close.
+- `GET /health` is unauthenticated on purpose (up + version only).
+- Remote client (SDK pattern — the tunnel URL + the same token):
+  `new StreamableHTTPClientTransport(new URL("https://<tunnel-url>/mcp"),
+  { requestInit: { headers: { Authorization: "Bearer <token>" } } })`.
+  MCP client apps that support remote / Streamable-HTTP servers take
+  the same URL + an Authorization header. The tunnel (cloudflared)
+  is the remote side's job, not this repo's: the server only ever
+  listens on loopback.
 
 ## 13. Releases (Cantarella style — one feature, one commit)
 

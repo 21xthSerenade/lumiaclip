@@ -16,7 +16,9 @@ then local Whisper (free, no API key) — finds the best moments, cuts
 the clips with burned-in captions, and generates a
 title, description, SEO tags, and thumbnails for each clip. It has an
 interactive CLI (`lumia`), a direct command mode, and an MCP server
-(`lumiaclip-mcp`) with 7 tools. The in-product AI is called **Lumia Agent**.
+(`lumiaclip-mcp`) with 7 tools — plus an MCP server over HTTP
+(`lumiaclip-mcp-http`, v0.1.13) for a remote agent through a tunnel.
+The in-product AI is called **Lumia Agent**.
 
 **Is not:** OpusClip (original code, no OpusClip branding). It does NOT
 score "virality" (scores are heuristic: hook, complete thought, pace,
@@ -237,7 +239,7 @@ moment exists, it says so.
 
 ## 8. MCP tools (exact — 7 tools)
 
-Server: `lumiaclip` v0.1.12, stdio transport. Start: `npm run mcp` or the
+Server: `lumiaclip` v0.1.13, stdio transport. Start: `npm run mcp` or the
 `lumiaclip-mcp` bin. Config for Claude/Cursor/etc. (also printed by menu 7,
 Connect AI Agent):
 
@@ -250,6 +252,30 @@ Connect AI Agent):
 
 Agent with its own VM: clone the repo → `npm install` → `npm run build` →
 the MCP server auto-connects. No API key, no account.
+
+### MCP over HTTP (v0.1.13, remote access)
+
+Same 7 tools, same names, over Streamable HTTP instead of stdio — for a
+remote agent reaching the machine through a tunnel (e.g. cloudflared).
+Start: `lumiaclip-mcp-http` (or `npm run mcp-http`).
+
+- Listens on **127.0.0.1 only**, port from config `mcpHttpPort`
+  (default **8788**). Never 0.0.0.0; the tunnel/reverse proxy on the
+  same machine is what exposes it.
+- **Bearer token required** on every request
+  (`Authorization: Bearer <token>`). No/wrong token → 401. The token
+  is config `mcpHttpToken`, generated on first start when missing and
+  saved to the config file (mode 600); never print it, never commit
+  it. To rotate: delete the key from the config file and restart.
+- Remote client (SDK pattern): connect a
+  `StreamableHTTPClientTransport` to `https://<tunnel-url>/mcp` with
+  `requestInit: { headers: { Authorization: "Bearer <token>" } }`.
+  MCP client apps that support remote / Streamable-HTTP servers take
+  the same URL + Authorization header.
+- The server's session ends when the tunnel drops; the client opens a
+  new session on reconnect (same URL when the tunnel is a named
+  tunnel). In-flight work on the machine is not lost: LumiaClip jobs
+  resume from `job-state.json` (see §9.6).
 
 | Tool | What it does | Key params |
 |---|---|---|

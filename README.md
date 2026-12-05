@@ -74,6 +74,9 @@ in-CLI chat that fixes clips on plain-language instructions.
 - **MCP server (stdio):** the core. Tools for download, transcribe, analyse,
   cut, clip assets, list results, and the full `clip_video` pipeline, so any
   MCP-capable AI agent can run the whole job.
+- **MCP server over HTTP (v0.1.13):** the same 7 tools over Streamable HTTP
+  on loopback (port 8788, Bearer token), for a remote agent through a tunnel
+  (e.g. cloudflared). Start: `lumiaclip-mcp-http`.
 - **Languages:** program default English; content in English + Indonesian.
 
 ## Install
@@ -249,6 +252,26 @@ for your machine.
 
 **Tools:** `download_video`, `transcribe_video`, `analyse_moments`,
 `cut_clips`, `clip_assets`, `list_results`, `clip_video`.
+
+### MCP over HTTP (v0.1.13, remote access)
+
+The same 7 tools over Streamable HTTP, for a remote agent reaching the
+machine through a tunnel (e.g. cloudflared):
+
+```bash
+lumiaclip-mcp-http
+```
+
+- Listens on **127.0.0.1 only**, port from `~/.config/lumiaclip/config.json`
+  (`mcpHttpPort`, default **8788**). Never 0.0.0.0.
+- **Bearer token required** on every request
+  (`Authorization: Bearer <token>`); no/wrong token → 401. The token is
+  config `mcpHttpToken`, generated on first start when missing — copy it
+  from the config file to the remote client, never print or share it
+  anywhere else. To rotate: delete the key, restart.
+- Remote client: connect a `StreamableHTTPClientTransport` to
+  `https://<tunnel-url>/mcp` with the Authorization header. The tunnel
+  itself (cloudflared) runs on the same machine as LumiaClip.
 
 **Agent with its own VM (e.g. Hoshilily):** send the agent the repo URL. The
 agent clones it, runs `npm install && npm run build`, starts the MCP server

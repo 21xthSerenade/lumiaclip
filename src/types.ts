@@ -47,6 +47,17 @@ export interface LumiaConfig {
    * (No relayUrl: the phone never connects to the VM — the VM polls
    * the phone, because this VM cannot receive inbound connections.) */
   relayToken?: string;
+  /** MCP over HTTP (v0.1.13): port the Streamable HTTP server
+   * (`lumiaclip-mcp-http`) listens on. Localhost only, default 8788.
+   * The server never binds 0.0.0.0; expose it with a tunnel
+   * (e.g. cloudflared) or a reverse proxy on the same machine. */
+  mcpHttpPort?: number;
+  /** MCP over HTTP (v0.1.13): bearer token a remote MCP client must
+   * present as `Authorization: Bearer <token>` on every request.
+   * Generated on first start of `lumiaclip-mcp-http` when missing;
+   * never printed, never committed. Empty = HTTP transport not
+   * configured yet (the server generates one on first start). */
+  mcpHttpToken?: string;
 }
 
 export interface TranscriptWord {

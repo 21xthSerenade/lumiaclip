@@ -1,12 +1,12 @@
 // Configuration, paths, and platform presets.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LumiaConfig, PlatformId, PlatformPreset } from "./types.js";
 
-export const VERSION = "0.1.12";
+export const VERSION = "0.1.13";
 
 /** Where finished clips live, by platform. The setup script creates this
  *  folder during install; the user can change it in Settings.
@@ -91,6 +91,7 @@ export function defaultConfig(): LumiaConfig {
     parallelJobs: 1,
     captionStyle: "highlight",
     captionOffsetMs: 0,
+    mcpHttpPort: 8788,
   };
 }
 
@@ -109,7 +110,15 @@ export function loadConfig(): LumiaConfig {
 
 export function saveConfig(cfg: LumiaConfig): void {
   mkdirSync(configDir(), { recursive: true });
-  writeFileSync(configPath(), JSON.stringify(cfg, null, 2), "utf-8");
+  // The config file holds tokens (relayToken, mcpHttpToken), so it is
+  // private: mode 600. writeFileSync's mode only applies when the file
+  // is created, so tighten an existing file's permissions too.
+  writeFileSync(configPath(), JSON.stringify(cfg, null, 2), { encoding: "utf-8", mode: 0o600 });
+  try {
+    chmodSync(configPath(), 0o600);
+  } catch {
+    // Best effort; a read-only home is the caller's problem to report.
+  }
 }
 
 export function venvBin(name: string): string {
