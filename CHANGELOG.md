@@ -3,6 +3,21 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.14] - 2026-12-05
+
+### Fixed
+- **setup.sh picks the wrong package manager in proot Ubuntu**
+  (`scripts/setup.sh` step 2): it chose `pkg` whenever the command was
+  on PATH, but inside proot the Termux `pkg` wrapper is visible and
+  refuses to run as root, so setup died instead of using `apt-get`.
+  Now the manager is picked by OS: `pkg` only inside Termux and never
+  as root, `apt-get` on Debian/Ubuntu (sudo when not root, best-effort
+  `apt-get update` first), `brew` on macOS. If the chosen manager
+  fails, the next one is tried automatically; only when no manager
+  works does the script check which tools are missing and report
+  them. Verified with 4 simulated environments (proot Ubuntu as
+  root, Termux non-root, Termux as root, no manager).
+
 ## [0.1.13] - 2026-12-05
 
 ### Added

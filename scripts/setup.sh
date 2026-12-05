@@ -16,9 +16,11 @@
 #      setting is moved to the new folder.
 #   1. Clones LumiaClip to ~/lumiaclip (skipped if already inside the repo).
 #   2. Installs system packages (node, ffmpeg, python, git, cmake, a C
-#      compiler) with the package manager found on the machine
-#      (pkg, apt-get, or brew). If none is available, it checks for the
-#      tools and tells you the install command instead.
+#      compiler) with the package manager for the OS (pkg only inside
+#      Termux and never as root, apt-get on Debian/Ubuntu, brew on
+#      macOS). If the chosen manager fails it tries the next one; if
+#      none works it checks for the tools and tells you the install
+#      command instead.
 #   3. npm install + npm run build.
 #   4. Python venv + yt-dlp.
 #   5. Transcription backend: tries faster-whisper first; if it cannot
@@ -92,17 +94,48 @@ else
 fi
 
 # --- 2. System dependencies (install if a package manager exists) -----------
+# Pick the package manager by OS, not just by what is on PATH: inside a
+# proot Ubuntu the Termux `pkg` wrapper is visible on PATH, but it refuses
+# to run as root — so `pkg` is only used when actually inside Termux and
+# not root. If the chosen manager fails, fall through to the next one
+# instead of dying (a failed install is a signal to try another manager,
+# not a dead end). Only when no manager works do we check which tools are
+# actually missing and report them.
 say "Installing system packages (node, ffmpeg, python, git, cmake, compiler)"
-if command -v pkg >/dev/null 2>&1; then
-  pkg install -y nodejs ffmpeg python git cmake clang \
-    || fail "System package install failed." "Run: pkg install -y nodejs ffmpeg python git cmake clang"
-elif command -v apt-get >/dev/null 2>&1; then
-  apt-get install -y nodejs ffmpeg python3 git cmake build-essential \
-    || fail "System package install failed." "Run: sudo apt-get install -y nodejs ffmpeg python3 git cmake build-essential"
-elif command -v brew >/dev/null 2>&1; then
-  brew install node ffmpeg python git cmake \
-    || fail "System package install failed." "Run: brew install node ffmpeg python git cmake"
-else
+
+is_termux() {
+  [ -n "${TERMUX_VERSION:-}" ] || case "${PREFIX:-}" in *com.termux*) true;; *) false;; esac
+}
+
+try_pkg() {
+  is_termux || return 1
+  [ "$(id -u)" -eq 0 ] && return 1
+  command -v pkg >/dev/null 2>&1 || return 1
+  pkg install -y nodejs ffmpeg python git cmake clang
+}
+
+try_apt() {
+  command -v apt-get >/dev/null 2>&1 || return 1
+  local sudo_cmd=""
+  if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+    sudo_cmd="sudo"
+  fi
+  $sudo_cmd apt-get update >/dev/null 2>&1 || true
+  $sudo_cmd apt-get install -y nodejs ffmpeg python3 git cmake build-essential
+}
+
+try_brew() {
+  command -v brew >/dev/null 2>&1 || return 1
+  brew install node ffmpeg python git cmake
+}
+
+INSTALL_OK=0
+if try_pkg; then INSTALL_OK=1;
+elif try_apt; then INSTALL_OK=1;
+elif try_brew; then INSTALL_OK=1;
+fi
+
+if [ "$INSTALL_OK" -eq 0 ]; then
   MISSING=""
   for cmd in node npm ffmpeg ffprobe python3 git cmake; do
     if ! command -v "$cmd" >/dev/null 2>&1; then

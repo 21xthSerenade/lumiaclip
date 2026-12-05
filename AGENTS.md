@@ -109,7 +109,7 @@ lumiaclip/
 ├── python/
 │   └── transcribe.py    # faster-whisper entry point (word-timed JSON out)
 ├── scripts/
-│   └── setup.sh         # One setup script for all platforms: toolchain + backend pick
+│   └── setup.sh         # One setup script for all platforms: toolchain + backend pick; picks the package manager by OS (pkg only in Termux, never as root; apt-get on Debian/Ubuntu; brew on macOS) with fallback to the next manager
 ├── test/
 │   ├── mcp-smoke.mjs    # MCP smoke test (run: npm test)
 │   └── pty-drive.py     # PTY driver for the interactive CLI (see §14, item 5)
