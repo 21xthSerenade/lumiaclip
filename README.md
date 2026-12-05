@@ -87,23 +87,20 @@ machine automatically — use them instead of installing by hand.
 ```bash
 git clone https://github.com/21xthSerenade/lumiaclip.git
 cd lumiaclip
-
-# Kali Linux (ARM) — phone / ARM device:
-bash scripts/setup-kali.sh
-
-# Linux / macOS:
 bash scripts/setup.sh
 ```
 
-What the scripts do: install the toolchain (node, ffmpeg, Python, git,
+One script for every platform (Android, Windows, Linux, macOS).
+
+What the script does: install the toolchain (node, ffmpeg, Python, git,
 cmake/clang for the whisper.cpp build), `npm install` + `npm run build`,
 install yt-dlp in a venv, then pick the transcription backend. **On Python
 3.14+ faster-whisper cannot install** (its PyAV dependency has no prebuilt
-wheel for 3.14 and fails to build from source), so the scripts skip it and
-go straight to the **whisper.cpp route**: build whisper.cpp from source
+wheel for 3.14 and fails to build from source), so the script skips it and
+goes straight to the **whisper.cpp route**: build whisper.cpp from source
 (~5 min) and download the `tiny` model (~75 MB). There is no prebuilt
 whisper.cpp binary for Android (Bionic libc), so building from source is the
-only path there. The scripts end by running `lumia doctor` so you see the
+only path there. The script ends by running `lumia doctor` so you see the
 result in one table.
 
 ### Manual install
@@ -259,7 +256,7 @@ captions, titles, descriptions, SEO tags, and thumbnails.
 | Link cannot be downloaded (site blocks yt-dlp) | Clear error + asks for the video file instead |
 | yt-dlp fails with `SSL: CERTIFICATE_VERIFY_FAILED` | Your network intercepts TLS (corporate / VPN / egress proxy). On a normal network the same link works. Workaround: download the file yourself and give LumiaClip the path |
 | Whisper not installed / transcription fails | Falls back to equal time split, says so in the output. Run `lumia doctor` to see which backend is missing and the fix |
-| whisper.cpp binary missing | The backend falls back (faster-whisper if present, else no-transcriber fallback). Fix: run `scripts/setup-kali.sh` (Kali Linux) or `scripts/setup.sh` — they build whisper.cpp from source |
+| whisper.cpp binary missing | The backend falls back (faster-whisper if present, else no-transcriber fallback). Fix: run `scripts/setup.sh` — it builds whisper.cpp from source |
 | Whisper model download failed (offline) | Clear error + fallback, never a fake transcript. Fix: check the connection and re-run the setup script, or let the first transcription download it |
 | `pip install faster-whisper` fails (PyAV build error) | Your Python is too new for PyAV (no prebuilt wheel for Python 3.14+). Skip faster-whisper — LumiaClip uses whisper.cpp instead. The setup scripts do this automatically |
 | No strong moments in the transcript | Falls back to equal time split |

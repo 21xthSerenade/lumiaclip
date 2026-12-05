@@ -47,10 +47,9 @@ Prerequisites: Node.js >= 20, ffmpeg, Python 3 + a transcription
 backend, yt-dlp (for links). No API keys. No accounts. Transcription is
 auto-selected: faster-whisper first, whisper.cpp second (the tiny model
 downloads on first use), graceful no-transcriber fallback if neither is
-available. On Kali Linux (ARM) Python 3.14 cannot install faster-whisper
-(no PyAV wheel), so use the whisper.cpp route: run
-`bash scripts/setup-kali.sh`, then `lumia doctor` to verify. On
-Linux/macOS run `bash scripts/setup.sh` instead. Missing pieces fail
+available. On Python 3.14 faster-whisper cannot install (no PyAV wheel),
+so use the whisper.cpp route: run `bash scripts/setup.sh`, then
+`lumia doctor` to verify. Missing pieces fail
 clearly rather than silently: no ffmpeg → the render fails
 with a spawn error; no Whisper → transcription is skipped and clips fall
 back to equal split; no yt-dlp → link downloads fail and the tool asks
@@ -295,7 +294,7 @@ settings changed.
 |---|---|---|---|
 | Link download failed | Site blocks yt-dlp / video private / geo-blocked | Ask for the file directly | "The link could not be downloaded. Please provide the video file instead." |
 | Whisper missing | Neither faster-whisper nor whisper.cpp is installed | Empty transcript, `fromWhisper=false`; clips fall back to equal time split (any mode) | "Transcription was skipped (Whisper not available). Clips were cut by equal split." |
-| whisper.cpp binary missing | whisper-cli not built / not on PATH (Kali Linux path) | Falls back to faster-whisper if present, else no-transcriber fallback | "whisper.cpp is not installed. Run scripts/setup-kali.sh (Kali Linux) or scripts/setup.sh to build it." |
+| whisper.cpp binary missing | whisper-cli not built / not on PATH | Falls back to faster-whisper if present, else no-transcriber fallback | "whisper.cpp is not installed. Run scripts/setup.sh to build it." |
 | Whisper model download failed | Offline / HuggingFace unreachable on first use | Clear error + fallback, never a fake transcript | "The Whisper model could not be downloaded. Check the connection and try again." |
 | ffmpeg missing | ffmpeg not installed | Hard stop, nothing can render | "ffmpeg is required (spawn failed). Install it, then run again." |
 | No transcript for moment swap | Transcription was skipped | Cannot pick another moment | "No transcript to pick another moment from." |

@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   ggml repo into the standard cache dir; a failed download is a clear
   error + fallback, never a fake transcript. Override with
   `LUMIA_TRANSCRIBER=faster-whisper|whisper-cpp|none`.
-  Why: on Kali Linux (ARM) Python 3.14 has no PyAV wheel and PyAV will not
+  Why: on Python 3.14 there is no PyAV wheel and PyAV will not
   build from source, so faster-whisper cannot install there.
 - **`lumia doctor`** (`src/doctor.ts`, menu item 8, `lumia doctor` direct
   command): checks Node.js, ffmpeg, ffprobe, yt-dlp, Python 3,
@@ -24,30 +24,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   transcription backend. Prints a plain-language table (OK / MISSING /
   BROKEN) with exactly what to run for each problem. Never prints a raw
   stack trace as the only output.
-- **Setup scripts** (`scripts/setup-kali.sh` for Kali Linux (ARM),
-  `scripts/setup.sh` for Linux/macOS): install the toolchain, pick the
+- **Setup script** (`scripts/setup.sh`, one script for all platforms):
+  installs the toolchain, picks the
   working transcription backend automatically (Python 3.14+ goes straight
   to the whisper.cpp route instead of failing on `pip install
-  faster-whisper`), build whisper.cpp from source when needed, download
-  the tiny model, then run `lumia doctor` to verify.
+  faster-whisper`), builds whisper.cpp from source when needed, downloads
+  the tiny model, then runs `lumia doctor` to verify.
 - Prebuilt-binary finding, recorded in the README install section:
   upstream whisper.cpp publishes **no prebuilt Android/Bionic binary**
   (latest release v1.9.6 has 0 assets; nightly builds ship a glibc-only
-  `whisper-bin-ubuntu-arm64.tar.gz` that cannot run on Kali Linux (ARM)),
-  so the Kali Linux path builds whisper.cpp from source (cmake + clang,
+  `whisper-bin-ubuntu-arm64.tar.gz` that cannot run on Bionic libc),
+  so the setup script builds whisper.cpp from source (cmake + clang,
   about 5 minutes).
 
 ### Fixed
 - `commandExists` in `src/util.ts` spawned the shell builtin `command -v`,
   which always failed, so `lumia doctor` wrongly reported ffmpeg/ffprobe
   as MISSING. It now scans PATH directly (portable: the `which` binary
-  does not exist on Kali Linux).
+  does not exist everywhere).
 
 ### Changed
-- Naming: "Kali Linux" is now the single generic name for the on-device
-  test environment everywhere in the repo (docs, scripts, code comments,
-  help text, `lumia doctor` output). The old name appears nowhere in any
-  tracked repo file. Already-pushed git history was not rewritten.
+- Naming: no distro-specific names anywhere in the repo; one setup script
+  and one set of docs for all platforms (Android, Windows, Linux, macOS).
 - `lumia doctor` is menu item 8; Exit moved to item 9.
 
 ### Verification (VM build checks only — NOT final acceptance)
@@ -60,11 +58,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   1 clip, score 79, hook 60 (Good), captions burned in, `.srt` + 2
   thumbnails exported.
 - `scripts/setup.sh` ran end-to-end clean on the VM (14 s, all 9 doctor
-  checks OK). `scripts/setup-kali.sh` syntax-checked only: its `pkg`
-  branch cannot run on this VM (no `pkg`), so it is unverified until the
-  Kali Linux run.
-- Acceptance items below are **not** final until run on Kali Linux (see
-  `AGENTS.md` §14.1): `lumia doctor` output, setup-kali.sh full run,
+  checks OK). Its `pkg` install branch is syntax-checked only: it cannot
+  run on this VM (no `pkg`), so it is unverified until the first run on a
+  device that has it.
+- Acceptance items below are **not** final until acceptance-tested (see
+  `AGENTS.md` §14.1): `lumia doctor` output, setup.sh full run,
   whisper.cpp transcription + clip, chat render, parallel jobs = 2, yt-dlp
   live link, preview-server browser check.
 
@@ -87,9 +85,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `test/answers-download.txt` (results-screen download checkboxes),
   `test/answers-settings.txt` (parallel-jobs warning).
 - Workflow rule in `AGENTS.md` §14.1 (Arief, 2026-12-05): **this VM builds,
-  Arief's Kali Linux tests.** VM-side checks are build verification, not final
-  acceptance; after pushing, acceptance testing happens on Kali Linux and any
-  failure found there comes back here as a fix.
+  the maintainer tests on their own device.** VM-side checks are build
+  verification, not final acceptance; after pushing, acceptance testing
+  happens on the maintainer's device and any failure found there comes
+  back here as a fix.
 
 ### Changed
 - README synced with the code: full Lumia Agent chat table (all 12 intents:
@@ -105,8 +104,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `npm run build` clean, `npm test` (MCP smoke) green.
 - Preview-server HTTP checks: index/clip pages, full file, Range 0-999 and
   1000- (exact byte counts), 404s, path-traversal blocked, out-of-range
-  Range now 416. Live-browser click and Kali Linux acceptance still pending.
-- Acceptance items below are **not** final until run on Kali Linux (see
+  Range now 416. Live-browser click and acceptance testing still pending.
+- Acceptance items below are **not** final until acceptance-tested (see
   `AGENTS.md` §14.1): interactive chat render end-to-end, parallel jobs
   = 2, yt-dlp live link download, preview-server browser check, full
   regression clip.

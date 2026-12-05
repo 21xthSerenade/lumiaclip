@@ -1,51 +1,83 @@
 #!/usr/bin/env bash
-# LumiaClip setup for Linux / macOS — installs the repo-local toolchain and
-# picks a working transcription backend automatically.
+# LumiaClip setup — one script for every platform (Android, Windows,
+# Linux, macOS). Installs the toolchain and picks a working transcription
+# backend automatically.
 #
-# Usage (from inside the cloned repo):
-#   bash scripts/setup.sh
+# Usage:
+#   bash scripts/setup.sh            (from inside the cloned repo)
+#   or: curl -fsSL <raw-url>/scripts/setup.sh | bash   (clones the repo)
 #
-# System packages (node, ffmpeg, python3, git, cmake, a C compiler) are NOT
-# installed by this script — it checks for them and tells you the install
-# command (apt on Debian/Ubuntu, brew on macOS). Everything else (npm deps,
-# Python venv, yt-dlp, whisper.cpp build, model download) is done here.
+# What it does, in order:
+#   1. Clones LumiaClip to ~/lumiaclip (skipped if already inside the repo).
+#   2. Installs system packages (node, ffmpeg, python, git, cmake, a C
+#      compiler) with the package manager found on the machine
+#      (pkg, apt-get, or brew). If none is available, it checks for the
+#      tools and tells you the install command instead.
+#   3. npm install + npm run build.
+#   4. Python venv + yt-dlp.
+#   5. Transcription backend: tries faster-whisper first; if it cannot
+#      install (e.g. Python 3.14 has no PyAV wheel), falls back to the
+#      whisper.cpp route (build from source + tiny model download).
+#   6. Runs `lumia doctor` to verify everything.
 #
-# Transcription backend: tries faster-whisper first; if it cannot install
-# (e.g. Python 3.14 has no PyAV wheel), falls back to the whisper.cpp route
-# (build from source + tiny model download). Output is plain language; a
-# failed step says what failed and what to run.
+# Output is plain language. If a step fails, the script says what failed
+# and what to run — it never dumps a bare traceback and stops.
 set -u
+
+REPO_URL="https://github.com/21xthSerenade/lumiaclip.git"
+REPO_DIR="${HOME}/lumiaclip"
 
 say() { printf '\n== %s ==\n' "$1"; }
 fail() { printf '\n!! %s\n' "$1"; printf 'Fix: %s\n' "$2"; exit 1; }
 
-[ -f "package.json" ] && grep -q '"name": "lumiaclip"' package.json 2>/dev/null \
-  || fail "Run this script from inside the LumiaClip repo." "Clone it first: git clone https://github.com/21xthSerenade/lumiaclip.git"
-
-# --- 0. System dependencies (checked, not installed) -------------------------
-say "Checking system dependencies"
-MISSING=""
-for cmd in node npm ffmpeg ffprobe python3 git cmake; do
-  if ! command -v "$cmd" >/dev/null 2>&1; then
-    MISSING="$MISSING $cmd"
-    echo "  missing: $cmd"
+# --- 0. Where is the repo? -------------------------------------------------
+if [ -f "package.json" ] && grep -q '"name": "lumiaclip"' package.json 2>/dev/null; then
+  REPO_DIR="$(pwd)"
+  say "Using the repo in this folder: $REPO_DIR"
+else
+  if [ ! -d "$REPO_DIR" ]; then
+    say "Cloning LumiaClip to $REPO_DIR"
+    git clone "$REPO_URL" "$REPO_DIR" || fail "Could not clone the repo." "Check your internet connection and try again."
   fi
-done
-if ! command -v cc >/dev/null 2>&1 && ! command -v clang >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1; then
-  MISSING="$MISSING c-compiler"
-  echo "  missing: a C compiler (cc/clang/gcc)"
+  cd "$REPO_DIR" || fail "Could not enter $REPO_DIR." "Check the folder exists and try again."
+  say "Using the repo at $REPO_DIR"
 fi
-if [ -n "$MISSING" ]; then
-  fail "Missing system tools:$MISSING" "Debian/Ubuntu: sudo apt install -y nodejs ffmpeg python3 git cmake build-essential | macOS: brew install node ffmpeg python git cmake"
-fi
-say "System dependencies OK."
 
-# --- 1. Node dependencies + build ------------------------------------------
+# --- 1. System dependencies (install if a package manager exists) -----------
+say "Installing system packages (node, ffmpeg, python, git, cmake, compiler)"
+if command -v pkg >/dev/null 2>&1; then
+  pkg install -y nodejs ffmpeg python git cmake clang \
+    || fail "System package install failed." "Run: pkg install -y nodejs ffmpeg python git cmake clang"
+elif command -v apt-get >/dev/null 2>&1; then
+  apt-get install -y nodejs ffmpeg python3 git cmake build-essential \
+    || fail "System package install failed." "Run: sudo apt-get install -y nodejs ffmpeg python3 git cmake build-essential"
+elif command -v brew >/dev/null 2>&1; then
+  brew install node ffmpeg python git cmake \
+    || fail "System package install failed." "Run: brew install node ffmpeg python git cmake"
+else
+  MISSING=""
+  for cmd in node npm ffmpeg ffprobe python3 git cmake; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+      MISSING="$MISSING $cmd"
+      echo "  missing: $cmd"
+    fi
+  done
+  if ! command -v cc >/dev/null 2>&1 && ! command -v clang >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1; then
+    MISSING="$MISSING c-compiler"
+    echo "  missing: a C compiler (cc/clang/gcc)"
+  fi
+  if [ -n "$MISSING" ]; then
+    fail "Missing system tools:$MISSING" "Linux: sudo apt install -y nodejs ffmpeg python3 git cmake build-essential | macOS: brew install node ffmpeg python git cmake | Android: pkg install -y nodejs ffmpeg python git cmake clang"
+  fi
+  say "System dependencies OK."
+fi
+
+# --- 2. Node dependencies + build ------------------------------------------
 say "Installing Node dependencies and building LumiaClip"
 npm install || fail "npm install failed." "Check your internet connection and run: npm install"
 npm run build || fail "Build failed." "Run: npm run build  and read the error above."
 
-# --- 2. Python venv + yt-dlp ----------------------------------------------
+# --- 3. Python venv + yt-dlp ----------------------------------------------
 say "Setting up the Python helper (yt-dlp for links)"
 if [ ! -x ".venv/bin/python" ]; then
   python3 -m venv .venv || fail "Could not create the Python venv." "Run: python3 -m venv .venv"
@@ -53,7 +85,7 @@ fi
 .venv/bin/pip install -U yt-dlp \
   || fail "Could not install yt-dlp." "Run: .venv/bin/pip install yt-dlp"
 
-# --- 3. Transcription backend ----------------------------------------------
+# --- 4. Transcription backend ----------------------------------------------
 CACHE_DIR="${HOME}/.cache/lumiaclip"
 PY_VER="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
 say "Picking a transcription backend (Python $PY_VER)"
@@ -98,7 +130,7 @@ if [ "$BACKEND" = "none" ]; then
   say "whisper.cpp is ready."
 fi
 
-# --- 4. Verify --------------------------------------------------------------
+# --- 5. Verify --------------------------------------------------------------
 say "Verifying with lumia doctor"
 node dist/index.js doctor
 DOCTOR_CODE=$?
