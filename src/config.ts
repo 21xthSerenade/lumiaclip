@@ -100,3 +100,28 @@ export function venvBin(name: string): string {
 export function pythonTranscribeScript(): string {
   return join(repoRoot(), "python", "transcribe.py");
 }
+
+/** User cache dir for models and the whisper.cpp checkout. */
+export function cacheDir(): string {
+  return join(homedir(), ".cache", "lumiaclip");
+}
+
+/** Where whisper.cpp is cloned and built (setup scripts use this too). */
+export function whisperCppDir(): string {
+  return join(cacheDir(), "whisper.cpp");
+}
+
+/** Where downloaded Whisper models live (ggml format). */
+export function modelDir(): string {
+  return join(cacheDir(), "models");
+}
+
+/** Path of a ggml model file, e.g. ggml-tiny.bin. */
+export function modelPath(model: string): string {
+  return join(modelDir(), `ggml-${model}.bin`);
+}
+
+/** Official download URL for a ggml model (ggerganov/whisper.cpp on HuggingFace). */
+export function modelDownloadUrl(model: string): string {
+  return `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-${model}.bin`;
+}

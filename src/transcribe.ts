@@ -1,11 +1,27 @@
-// Whisper transcription wrapper (local faster-whisper via python/transcribe.py).
-// Falls back to a uniform split when no Whisper is available, and says so.
+// Whisper transcription wrapper (local, free, no API key).
+// Two backends, auto-selected in this order:
+//   1. faster-whisper (python/transcribe.py) — preferred where installed.
+//   2. whisper.cpp binary (whisper-cli) — no Python/PyAV needed. This is
+//      the backend that works on Termux, where Python 3.14 has no PyAV
+//      wheel and building PyAV from source fails (Cython error).
+//   3. No transcriber — empty transcript, fromWhisper=false, uniform split.
+// Override with LUMIA_TRANSCRIBER=faster-whisper|whisper-cpp|none.
+// Never produce a fake transcript: failure always falls back honestly.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { pythonTranscribeScript, venvBin } from "./config.js";
-import { lumiaError, type Transcript, type TranscriptSegment } from "./types.js";
-import { runCmd } from "./util.js";
+import {
+  cacheDir,
+  modelDownloadUrl,
+  modelPath,
+  pythonTranscribeScript,
+  venvBin,
+  whisperCppDir,
+} from "./config.js";
+import { lumiaError, type Transcript, type TranscriptSegment, type TranscriptWord } from "./types.js";
+import { commandExists, runCmd } from "./util.js";
+
+export type TranscriberBackend = "faster-whisper" | "whisper-cpp" | "none";
 
 function venvPython(): string {
   return venvBin("python");
@@ -21,73 +37,250 @@ export async function whisperAvailable(): Promise<boolean> {
   }
 }
 
+/** Candidate locations for the whisper.cpp binary, in priority order. */
+function whisperCppCandidates(): string[] {
+  const cands: string[] = [];
+  if (process.env.LUMIA_WHISPER_CPP_BIN) cands.push(process.env.LUMIA_WHISPER_CPP_BIN);
+  const buildBin = join(whisperCppDir(), "build", "bin");
+  cands.push(join(buildBin, "whisper-cli"));
+  cands.push(join(buildBin, "main"));
+  cands.push("whisper-cli");
+  cands.push("main");
+  return cands;
+}
+
+/** First usable whisper.cpp binary, or null. */
+export async function whisperCppBin(): Promise<string | null> {
+  for (const c of whisperCppCandidates()) {
+    if (c.includes("/")) {
+      if (existsSync(c)) return c;
+    } else if (await commandExists(c)) {
+      return c;
+    }
+  }
+  return null;
+}
+
+export async function whisperCppAvailable(): Promise<boolean> {
+  return (await whisperCppBin()) !== null;
+}
+
 /**
- * Transcribe a media file. Returns a Transcript.
- * When Whisper is missing or fails, returns a fallback transcript with no
- * segments (fromWhisper=false) and records the reason in `fallbackReason`,
- * so the caller can use uniform splitting instead of failing the whole run.
+ * Make sure the ggml model file exists, downloading it on first use from the
+ * official HuggingFace repo. Returns the model path. Throws a plain-language
+ * error when the download fails (offline) so the caller can fall back.
+ */
+export async function ensureModel(model: string): Promise<string> {
+  const path = modelPath(model);
+  if (existsSync(path)) return path;
+  mkdirSync(join(cacheDir(), "models"), { recursive: true });
+  const url = modelDownloadUrl(model);
+  try {
+    await runCmd("curl", ["-fL", "--connect-timeout", "30", "-o", path, url], {
+      timeoutMs: 10 * 60 * 1000,
+    });
+  } catch {
+    throw lumiaError(
+      "model_download",
+      `Could not download the Whisper model (${model}) from HuggingFace. Check your internet connection and try again, or run scripts/setup-termux.sh (Termux) / scripts/setup.sh (Linux/macOS) to set it up.`,
+    );
+  }
+  if (!existsSync(path)) {
+    throw lumiaError("model_download", `Whisper model download did not produce ${path}.`);
+  }
+  return path;
+}
+
+/** Which transcription backend will be used (env override wins). */
+export async function detectTranscriber(): Promise<TranscriberBackend> {
+  const forced = (process.env.LUMIA_TRANSCRIBER ?? "").trim().toLowerCase();
+  if (forced === "faster-whisper" || forced === "whisper-cpp" || forced === "none") {
+    return forced;
+  }
+  if (await whisperAvailable()) return "faster-whisper";
+  if (await whisperCppAvailable()) return "whisper-cpp";
+  return "none";
+}
+
+interface WhisperCppJson {
+  result?: { language?: string };
+  transcription?: Array<{
+    offsets?: { from?: number; to?: number };
+    text?: string;
+    tokens?: Array<{
+      text?: string;
+      offsets?: { from?: number; to?: number };
+    }>;
+  }>;
+}
+
+function msToSec(ms: number | undefined): number | null {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return null;
+  return ms / 1000;
+}
+
+/**
+ * Convert a whisper.cpp --output-json-full file into our Transcript shape.
+ * Token offsets are in milliseconds; tokens without timestamps are spread
+ * evenly across the segment so captions never lose a word.
+ */
+function whisperCppToTranscript(raw: WhisperCppJson, fallbackLang: string): Transcript {
+  const segments: TranscriptSegment[] = [];
+  for (const seg of raw.transcription ?? []) {
+    const start = msToSec(seg.offsets?.from) ?? 0;
+    const end = msToSec(seg.offsets?.to) ?? start;
+    const text = (seg.text ?? "").trim();
+    if (end <= start && text === "") continue;
+    const tokens = (seg.tokens ?? []).filter((tok) => {
+      const t = (tok.text ?? "").trim();
+      return t !== "" && !/^\[.*\]$/.test(t);
+    });
+    const words: TranscriptWord[] = [];
+    const timed = tokens.filter((tok) => msToSec(tok.offsets?.from) !== null && msToSec(tok.offsets?.to) !== null);
+    if (timed.length === tokens.length && tokens.length > 0) {
+      for (const tok of tokens) {
+        words.push({
+          word: (tok.text ?? "").trim(),
+          start: msToSec(tok.offsets?.from) as number,
+          end: msToSec(tok.offsets?.to) as number,
+        });
+      }
+    } else if (tokens.length > 0 && end > start) {
+      // Some tokens lack timestamps: spread them evenly by character length.
+      const totalChars = tokens.reduce((n, tok) => n + (tok.text ?? "").trim().length, 0) || 1;
+      let cursor = start;
+      for (const tok of tokens) {
+        const w = (tok.text ?? "").trim();
+        const span = ((end - start) * w.length) / totalChars;
+        words.push({ word: w, start: cursor, end: cursor + span });
+        cursor += span;
+      }
+    }
+    segments.push({ start, end: Math.max(end, start), text, words });
+  }
+  return {
+    language: raw.result?.language || fallbackLang,
+    segments,
+    fromWhisper: true,
+    duration: 0,
+  };
+}
+
+/** Transcribe with the whisper.cpp binary. Throws on failure. */
+async function transcribeWithWhisperCpp(
+  mediaFile: string,
+  workDir: string,
+  lang: string,
+  model: string,
+): Promise<Transcript> {
+  const bin = await whisperCppBin();
+  if (!bin) throw lumiaError("transcriber", "whisper.cpp binary (whisper-cli) was not found.");
+  const modelFile = await ensureModel(model);
+
+  // whisper.cpp reads wav directly; extract 16 kHz mono audio first so any
+  // input format works (same input handling as faster-whisper's PyAV path).
+  const wavPath = join(workDir, "whisper-cpp.wav");
+  await runCmd(
+    "ffmpeg",
+    ["-y", "-v", "error", "-i", mediaFile, "-vn", "-ac", "1", "-ar", "16000", "-f", "wav", wavPath],
+    { timeoutMs: 10 * 60 * 1000 },
+  );
+
+  const prefix = join(workDir, "whisper-cpp-out");
+  const cliLang = lang === "auto" ? "auto" : lang;
+  await runCmd(
+    bin,
+    ["-m", modelFile, "-l", cliLang, "-ojf", "-of", prefix, "-f", wavPath, "--no-prints"],
+    { timeoutMs: 30 * 60 * 1000 },
+  );
+  const raw = JSON.parse(readFileSync(`${prefix}.json`, "utf-8")) as WhisperCppJson;
+  return whisperCppToTranscript(raw, lang === "auto" ? "en" : lang);
+}
+
+/** Transcribe with faster-whisper (python/transcribe.py). Throws on failure. */
+async function transcribeWithFasterWhisper(
+  mediaFile: string,
+  workDir: string,
+  lang: string,
+  model: string,
+): Promise<Transcript> {
+  const outPath = join(workDir, "transcript.json");
+  await runCmd(
+    venvPython(),
+    [
+      pythonTranscribeScript(),
+      mediaFile,
+      "--model",
+      model,
+      "--language",
+      lang,
+      "--word-timestamps",
+      "--output",
+      outPath,
+    ],
+    { timeoutMs: 30 * 60 * 1000 },
+  );
+  const raw = JSON.parse(readFileSync(outPath, "utf-8")) as {
+    language: string;
+    segments: TranscriptSegment[];
+    error?: string;
+  };
+  if (raw.error) throw lumiaError("transcribe", raw.error);
+  return {
+    language: raw.language || "en",
+    segments: raw.segments ?? [],
+    fromWhisper: true,
+    duration: 0,
+  };
+}
+
+function emptyTranscript(lang: string): Transcript {
+  return { language: lang, segments: [], fromWhisper: false, duration: 0 };
+}
+
+/**
+ * Transcribe a media file. Returns a Transcript plus which backend produced
+ * it. When no backend works, returns a fallback transcript with no segments
+ * (fromWhisper=false) and records the reason in `fallbackReason`, so the
+ * caller can use uniform splitting instead of failing the whole run.
  */
 export async function transcribe(
   mediaFile: string,
   workDir: string,
   opts: { language?: string; model?: string } = {},
-): Promise<{ transcript: Transcript; fallbackReason?: string }> {
-  const outPath = join(workDir, "transcript.json");
+): Promise<{ transcript: Transcript; fallbackReason?: string; backend: TranscriberBackend }> {
   const lang = opts.language ?? "auto";
   const model = opts.model ?? "tiny";
+  const langOut = lang === "auto" ? "en" : lang;
+  const backend = await detectTranscriber();
 
-  if (!(await whisperAvailable())) {
+  if (backend === "none") {
     return {
-      transcript: { language: lang === "auto" ? "en" : lang, segments: [], fromWhisper: false, duration: 0 },
+      transcript: emptyTranscript(langOut),
+      backend,
       fallbackReason:
-        "Whisper (faster-whisper) is not installed, so no transcript was made. Clips were cut by equal time split instead. Install it with: python3 -m pip install faster-whisper",
+        "No transcription backend is installed (neither faster-whisper nor whisper.cpp), so no transcript was made. Clips were cut by equal time split instead. Run: lumia doctor",
     };
   }
 
-  try {
-    await runCmd(
-      venvPython(),
-      [
-        pythonTranscribeScript(),
-        mediaFile,
-        "--model",
-        model,
-        "--language",
-        lang,
-        "--word-timestamps",
-        "--output",
-        outPath,
-      ],
-      { timeoutMs: 30 * 60 * 1000 },
-    );
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return {
-      transcript: { language: lang === "auto" ? "en" : lang, segments: [], fromWhisper: false, duration: 0 },
-      fallbackReason: `Whisper transcription failed (${msg}). Clips were cut by equal time split instead.`,
-    };
+  // Preferred backend first; if it fails, try the other one before giving up.
+  const order: TranscriberBackend[] =
+    backend === "faster-whisper" ? ["faster-whisper", "whisper-cpp"] : ["whisper-cpp", "faster-whisper"];
+  const errors: string[] = [];
+  for (const b of order) {
+    try {
+      const transcript =
+        b === "faster-whisper"
+          ? await transcribeWithFasterWhisper(mediaFile, workDir, lang, model)
+          : await transcribeWithWhisperCpp(mediaFile, workDir, lang, model);
+      return { transcript, backend: b };
+    } catch (e) {
+      errors.push(e instanceof Error ? e.message : String(e));
+    }
   }
-
-  try {
-    const raw = JSON.parse(readFileSync(outPath, "utf-8")) as {
-      language: string;
-      segments: TranscriptSegment[];
-      error?: string;
-    };
-    if (raw.error) throw lumiaError("transcribe", raw.error);
-    return {
-      transcript: {
-        language: raw.language || "en",
-        segments: raw.segments ?? [],
-        fromWhisper: true,
-        duration: 0,
-      },
-    };
-  } catch (e) {
-    if (e instanceof Error && (e as { code?: string }).code === "transcribe") throw e;
-    return {
-      transcript: { language: "en", segments: [], fromWhisper: false, duration: 0 },
-      fallbackReason: "Whisper output could not be read. Clips were cut by equal time split instead.",
-    };
-  }
+  return {
+    transcript: emptyTranscript(langOut),
+    backend: "none",
+    fallbackReason: `Whisper transcription failed (${errors.join(" | ")}). Clips were cut by equal time split instead.`,
+  };
 }
