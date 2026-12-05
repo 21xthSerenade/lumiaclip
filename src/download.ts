@@ -42,12 +42,49 @@ async function findYtDlp(): Promise<string | null> {
 }
 
 /**
+ * Turn yt-dlp's stderr chunks into a 0-100 progress callback. yt-dlp prints
+ * `[download]  45.2% of 10.00MiB ...` lines, rewriting them with \r, and
+ * chunks can split a line in half — so buffer and split on \r / \n. The
+ * video and audio parts are downloaded separately, so the percentage can
+ * reset between parts; the highest value seen is kept so the bar never
+ * moves backwards.
+ */
+export function createDownloadProgressReporter(
+  onPct: (pct: number) => void,
+): (chunk: string) => void {
+  let bestPct = 0;
+  let chunkBuf = "";
+  return (chunk: string): void => {
+    chunkBuf += chunk;
+    const parts = chunkBuf.split(/[\r\n]/);
+    chunkBuf = parts.pop() ?? "";
+    for (const part of parts) {
+      const m = /\[download\]\s+(\d+(?:\.\d+)?)%/.exec(part);
+      if (m) {
+        const pct = Math.min(100, parseFloat(m[1]));
+        if (pct > bestPct) {
+          bestPct = pct;
+          onPct(bestPct);
+        }
+      }
+    }
+  };
+}
+
+/**
  * Resolve user input to a local video file.
  * - Local path: verified to exist and look like a video.
  * - URL: downloaded with yt-dlp into workDir.
+ * `onDownloadProgress` (0-100) is called as yt-dlp reports its own
+ * `[download] NN%` lines, so the download stage shows a moving bar instead
+ * of sitting at 0% for the whole download.
  * Throws LumiaError with a fallback message on every failure path.
  */
-export async function resolveInput(input: string, workDir: string): Promise<ResolvedInput> {
+export async function resolveInput(
+  input: string,
+  workDir: string,
+  onDownloadProgress?: (pct: number) => void,
+): Promise<ResolvedInput> {
   const trimmed = input.trim().replace(/^["']|["']$/g, ""); // strip quotes from drag & drop
   if (!trimmed) {
     throw lumiaError(
@@ -86,6 +123,9 @@ export async function resolveInput(input: string, workDir: string): Promise<Reso
   }
 
   const outTemplate = join(workDir, "source.%(ext)s");
+  const reportPct = onDownloadProgress
+    ? createDownloadProgressReporter(onDownloadProgress)
+    : undefined;
   try {
     await runCmd(ytdlp, [
       "-f",
@@ -97,7 +137,7 @@ export async function resolveInput(input: string, workDir: string): Promise<Reso
       "-o",
       outTemplate,
       trimmed,
-    ], { timeoutMs: 15 * 60 * 1000 });
+    ], { timeoutMs: 15 * 60 * 1000, onProgress: reportPct });
   } catch (e) {
     const err = e as LumiaError;
     throw lumiaError(

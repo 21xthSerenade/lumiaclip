@@ -200,10 +200,19 @@ download → transcribe → analyse → clip → complete
                                   ↘ failed (resume from here)
 ```
 
+**Progress is per-stage 0-100** (`progressBar()` in `src/util.ts`,
+`printProgress()` in `src/pipeline.ts`): the bar always shows the
+CURRENT stage's own percentage — download % comes from yt-dlp (see
+stage 1), clip % from clips built / clips total. Never report a
+whole-job fraction as a stage percentage.
+
 1. **download** — `download.ts: resolveInput()`. Input is a local file path
    (desktop drag & drop into the terminal; the CLI cannot upload files) or a
    social-media link (YouTube, Twitch, Kick, other streaming sites) downloaded
-   with yt-dlp. Output: a local video file path.
+   with yt-dlp. yt-dlp's own `[download] NN%` lines are parsed
+   (`createDownloadProgressReporter()`) and reported as the download
+   stage's 0-100 progress, so the bar moves during the download instead of
+   sitting at 0%. Output: a local video file path.
 2. **transcribe** — `transcribe.ts`. Backend auto-select, in order:
    faster-whisper (`python/transcribe.py`) → whisper.cpp binary
    (`whisper-cli`, older builds `main`, word timestamps via `-ojf` full
@@ -425,7 +434,7 @@ instruct. Supported intents (English and Indonesian):
 ## 12. MCP server (exact tool list)
 
 Server name `lumiaclip`, version = `VERSION` in `config.ts` (currently
-`0.1.4`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
+`0.1.5`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
 Seven tools, in `src/mcp.ts`:
 
 | Tool | Purpose |

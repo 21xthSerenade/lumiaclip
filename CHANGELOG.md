@@ -3,6 +3,24 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.5] - 2026-12-05
+
+### Added
+- **Download progress bar with percent** (`src/download.ts`,
+  `src/pipeline.ts`): link downloads now show yt-dlp's own `[download]
+  NN%` as a moving bar (`download [####------] 47%`). Before, the bar sat
+  frozen at 0% for the whole download because the pipeline only reported
+  the stage start/end. The parser handles yt-dlp's `\r`-rewritten lines
+  and split chunks, and keeps the highest percentage seen so the bar
+  never moves backwards when yt-dlp switches from the video part to the
+  audio part.
+
+### Changed
+- **Progress is now per-stage 0-100** (`src/pipeline.ts`): the bar always
+  shows the CURRENT stage's own percentage (download, transcribe,
+  analyse, clip), instead of one whole-job 0-5 scale where the download
+  slice only ever moved 0-20%.
+
 ## [0.1.4] - 2026-12-05
 
 ### Fixed

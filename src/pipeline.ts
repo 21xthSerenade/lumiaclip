@@ -278,15 +278,19 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
   saveJobState(state, runDir);
 
   try {
-    // 1. Resolve input (file or download).
-    progress("download", 0, 5);
-    const resolved = await resolveInput(opts.input, runDir);
+    // 1. Resolve input (file or download). Progress is per-stage 0-100:
+    // the bar always shows the CURRENT stage's own percentage, so the
+    // download bar is yt-dlp's own percentage, not a frozen 0%.
+    progress("download", 0, 100);
+    const resolved = await resolveInput(opts.input, runDir, (pct) =>
+      progress("download", pct, 100),
+    );
     state.source = resolved.source;
     state.sourceType = resolved.sourceType;
     state.localFile = resolved.file;
     state.stage = "transcribe";
     saveJobState(state, runDir);
-    progress("download", 1, 5);
+    progress("download", 100, 100);
 
     // 2. Probe duration.
     const duration = await probeDuration(resolved.file);
@@ -294,7 +298,7 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
     saveJobState(state, runDir);
 
     // 3. Transcribe (with fallback).
-    progress("transcribe", 1, 5);
+    progress("transcribe", 0, 100);
     const { transcript, fallbackReason } = await transcribe(resolved.file, runDir, {
       language: opts.contentLanguage,
       model: "tiny",
@@ -304,9 +308,10 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
     state.transcriptFromWhisper = transcript.fromWhisper;
     state.stage = "analyse";
     saveJobState(state, runDir);
-    progress("transcribe", 2, 5);
+    progress("transcribe", 100, 100);
 
     // 4. Pick moments.
+    progress("analyse", 0, 100);
     const moments = pickMomentsFor(opts, platform, transcript, duration, warnings);
     state.moments = moments;
     writeFileSync(join(runDir, "moments.json"), JSON.stringify(moments, null, 2), "utf-8");
@@ -317,7 +322,7 @@ export async function runPipeline(opts: PipelineOptions): Promise<RunResult> {
     }));
     state.stage = "clip";
     saveJobState(state, runDir);
-    progress("analyse", 3, 5);
+    progress("analyse", 100, 100);
 
     return await finishPipeline(opts, platform, runDir, state, resolved, duration, transcript, moments, warnings, progress);
   } catch (e) {
@@ -436,7 +441,7 @@ async function finishPipeline(
   let built = done.size;
   const buildOne = async (i: number): Promise<void> => {
     if (done.has(i + 1)) {
-      progress("clip", 3 + (built / moments.length) * 2, 5);
+      progress("clip", (built / moments.length) * 100, 100);
       return; // resume: clip already rendered, keep it
     }
     const asset = await buildClip(moments[i], i, {
@@ -457,7 +462,7 @@ async function finishPipeline(
     built++;
     saveJobState(state, runDir);
     savePartial();
-    progress("clip", 3 + (built / moments.length) * 2, 5);
+    progress("clip", (built / moments.length) * 100, 100);
   };
   try {
     for (let start = 0; start < moments.length; start += jobs) {
@@ -469,7 +474,7 @@ async function finishPipeline(
     savePartial();
     throw e;
   }
-  progress("clip", 5, 5);
+  progress("clip", 100, 100);
 
   result.clips = [...done.values()].sort((a, b) => a.index - b.index);
   result.status = "complete";
@@ -505,7 +510,7 @@ async function resumePipeline(
   if (!transcript) {
     // Transcript lost: re-transcribe (the expensive part is still skipped
     // for clips that are already rendered).
-    progress("transcribe", 1, 5);
+    progress("transcribe", 0, 100);
     const { transcript: t, fallbackReason } = await transcribe(resolved.file, runDir, {
       language: state.contentLanguage,
       model: "tiny",
@@ -515,6 +520,7 @@ async function resumePipeline(
     if (fallbackReason) warnings.push(fallbackReason);
     state.transcriptFromWhisper = transcript.fromWhisper;
     saveJobState(state, runDir);
+    progress("transcribe", 100, 100);
   }
   transcript.duration = duration;
   let moments = state.moments;
