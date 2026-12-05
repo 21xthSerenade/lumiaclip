@@ -34,9 +34,10 @@ function firstSentence(text: string): string {
   return m ? m[0].trim() : clean.slice(0, 120).trim();
 }
 
-/** Build a title from the clip's transcript text. */
+/** Build a title from the clip's transcript text. Non-speech markers are stripped first: a text that is only "[MUSIC]" etc. falls back instead of becoming a "[MUSIC] [MUSIC]..." title. */
 export function makeTitle(text: string, lang: string, fallback: string): string {
-  const sentence = firstSentence(text);
+  const speech = text.replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
+  const sentence = firstSentence(speech);
   if (!sentence) return fallback;
   // Prefer a question or a strong statement as the title.
   let title = sentence.replace(/[.!?]+$/, "").replace(/[,;:]+$/, "");

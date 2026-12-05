@@ -143,6 +143,11 @@ export async function probeSize(file: string): Promise<{ width: number; height: 
   return { width: w, height: h };
 }
 
+/** True when a transcript segment is a non-speech marker Whisper emits for music, applause, silence, etc. */
+export function isNonSpeech(text: string): boolean {
+  return /^\[.*\]$/.test(text.trim());
+}
+
 export function formatSeconds(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = Math.round(sec % 60);

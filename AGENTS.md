@@ -282,8 +282,17 @@ Example, exact: a 1:40 (100 s) video with 30 s chosen =
     height=180, text y=730 on the 720×1280 canvas).
   Never place text at the right edge or the bottom edge.
 - Non-speech segments (Whisper markers like "[MUSIC PLAYING]") are
-  dropped from captions and the .srt (`isNonSpeech` in `src/clip.ts`):
-  music must never become a caption.
+  dropped from captions and the .srt (`isNonSpeech` in `src/util.ts`,
+  re-exported from `src/clip.ts`): music must never become a caption.
+  They are also dropped from the title/description/tags text
+  (`buildClip()` in `src/clip.ts`): a clip whose window has no spoken
+  words gets a timestamp title ("Music 0:30–1:00") instead of a
+  "[MUSIC] [MUSIC]..." title, and `makeTitle()` strips bracketed
+  markers defensively and falls back. (Known behaviour: the two
+  transcription backends hear music differently on the same file —
+  faster-whisper heard sung lyrics where whisper.cpp heard only music —
+  so a music video yields a different clip count per backend; the
+  title rule holds on both.)
 - Short adjacent caption lines are merged (up to 8 words, never across
   a silence gap), so a line never changes faster than ~0.8 s during
   continuous speech (`MIN_CHUNK_SECONDS` in `src/clip.ts`). An isolated
@@ -316,8 +325,10 @@ Example, exact: a 1:40 (100 s) video with 30 s chosen =
 
 ### 8.2 Metadata and thumbnails (exact)
 
-- `metadata.ts`: `makeTitle()` (from clip transcript text), `makeDescription()`,
-  `makeTags()` (SEO tags, language-aware en/id, platform-aware).
+- `metadata.ts`: `makeTitle()` (from clip transcript text; non-speech
+  markers stripped, falls back when nothing spoken remains),
+  `makeDescription()`, `makeTags()` (SEO tags, language-aware en/id,
+  platform-aware). A music-only clip's title is "Music m:ss–m:ss".
 - Thumbnails: `clip.ts: makeThumbnail()` — best frame with the title
   overlaid, inside the safe zone. **Two thumbnail options per clip**
   (1 = middle frame, 2 = early frame at 25% into the clip); the user picks
@@ -466,7 +477,7 @@ instruct. Supported intents (English and Indonesian):
 ## 12. MCP server (exact tool list)
 
 Server name `lumiaclip`, version = `VERSION` in `config.ts` (currently
-`0.1.7`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
+`0.1.9`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
 Seven tools, in `src/mcp.ts`:
 
 | Tool | Purpose |

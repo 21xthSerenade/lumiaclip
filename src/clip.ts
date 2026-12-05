@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scoreHook } from "./analyze.js";
 import type { CaptionStyle, ClipAsset, Moment, Transcript } from "./types.js";
-import { probeSize, runCmd } from "./util.js";
+import { formatSeconds, isNonSpeech, probeSize, runCmd } from "./util.js";
 import { makeDescription, makeTags, makeTitle } from "./metadata.js";
 
 const FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf";
@@ -110,10 +110,7 @@ export const CAPTION_PRESET_LIST: CaptionPreset[] = [
   CAPTION_PRESETS.classic, CAPTION_PRESETS.minimal,
 ];
 
-/** True when a transcript segment is a non-speech marker Whisper emits for music, applause, silence, etc. These must never become captions. */
-export function isNonSpeech(text: string): boolean {
-  return /^\[.*\]$/.test(text.trim());
-}
+export { isNonSpeech } from "./util.js";
 
 /** A caption line never shows for less than this, so fast Whisper word timings cannot make a line flash by. */
 const MIN_CHUNK_SECONDS = 0.8;
@@ -436,12 +433,18 @@ export async function buildClip(
 
   await cutClip(opts.sourceFile, moment.start, duration, assPath, videoFile);
 
-  const text = moment.text || opts.transcript.segments
-    .filter((s) => s.end > moment.start && s.start < moment.end)
+  // Title/description/tags text: spoken words only. Non-speech markers
+  // ("[MUSIC]", ...) must never become a title — a music-only clip gets
+  // a timestamp title instead ("Music 0:30–1:00").
+  const speechText = opts.transcript.segments
+    .filter((s) => s.end > moment.start && s.start < moment.end && !isNonSpeech(s.text))
     .map((s) => s.text)
     .join(" ");
+  const text = (moment.text && !isNonSpeech(moment.text) ? moment.text : "") || speechText;
   const fallbackTitle = `Clip ${index + 1} — ${opts.platform}`;
-  const title = opts.titleOverride ?? makeTitle(text, opts.language, fallbackTitle);
+  const musicTitle = `Music ${formatSeconds(moment.start)}–${formatSeconds(moment.end)}`;
+  const title = opts.titleOverride
+    ?? (speechText.trim() ? makeTitle(text, opts.language, fallbackTitle) : musicTitle);
   const description = makeDescription(text, title, opts.language);
   const tags = makeTags(text, opts.language, opts.platform);
 

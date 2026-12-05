@@ -144,7 +144,11 @@ run manifests at the project root):
 - `clip-01.mp4` — vertical 9:16 video, captions burned in, inside the
   universal safe zone (see below). Clips are numbered `clip-01`, `clip-02`, …
 - `clip-01.ass` — the burned-in caption source (ASS format).
-- `clip-01.srt` — separate subtitle file (edit in CapCut etc.).
+- `clip-01.srt` — separate subtitle file (edit in CapCut etc.). A clip
+  with no spoken words has an empty `.srt`: music markers like
+  "[MUSIC PLAYING]" are never written as captions, and a music-only
+  clip gets a timestamp title ("Music 0:30–1:00") instead of a
+  "[MUSIC] [MUSIC]..." title.
 - `clip-01-thumb.jpg` and `clip-01-thumb-alt.jpg` — two thumbnail options
   (1 = middle frame, 2 = early frame; best frame + title overlaid). The
   user picks one.

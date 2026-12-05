@@ -3,6 +3,28 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.9] - 2026-12-05
+
+### Fixed
+- **Music no longer becomes a title** (`src/clip.ts`, `src/metadata.ts`,
+  `src/util.ts`): when a clip's window has no spoken words, its title
+  was built from the raw segment text, so a music-only video produced
+  titles like "[MUSIC] [MUSIC] [MUSIC]..." and even a project folder
+  named "music-music-music-...". The title text is now spoken words
+  only (`isNonSpeech`, moved to `util.ts`); a music-only clip gets a
+  timestamp title ("Music 0:30–1:00"), and `makeTitle()` strips
+  bracketed markers defensively and falls back instead of returning a
+  "[MUSIC]..." title. Descriptions and tags use the same cleaned text.
+
+### Known behaviour
+- The two transcription backends hear music differently on the same
+  file (verified on one 5:10 music video): faster-whisper (VM) heard
+  sung lyrics in one passage (2 segments, 1 clip, score 65) while
+  whisper.cpp (phone) heard only music (22 "[MUSIC]" segments, 0
+  speech, uniform split into 11 clips, score 50). Same tiny model,
+  different decoding behaviour. A music video therefore yields a
+  different clip count per backend; the title fix above holds on both.
+
 ## [0.1.8] - 2026-12-05
 
 ### Added
