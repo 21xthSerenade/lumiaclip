@@ -53,7 +53,10 @@ so use the whisper.cpp route: run `bash scripts/setup.sh`, then
 clearly rather than silently: no ffmpeg → the render fails
 with a spawn error; no Whisper → transcription is skipped and clips fall
 back to equal split; no yt-dlp → link downloads fail and the tool asks
-for the file instead. `lumia doctor` checks every dependency and prints
+for the file instead. Music videos (spoken words cover under 10% of the
+video) are split evenly into music clips in auto mode, with timestamp
+titles ("Music 0:30–1:00") — one lyric blip does not collapse a whole
+song into a single clip. `lumia doctor` checks every dependency and prints
 exactly what to run for each problem — run it first when something is
 wrong.
 

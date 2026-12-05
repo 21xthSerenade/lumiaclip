@@ -13,7 +13,7 @@
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { pickMoments, uniformSplit } from "./analyze.js";
+import { isMusicVideo, pickMoments, uniformSplit } from "./analyze.js";
 import { buildClip, makeThumbnail } from "./clip.js";
 import { loadConfig, platformById } from "./config.js";
 import { resolveInput } from "./download.js";
@@ -164,10 +164,11 @@ function slugify(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "") || "clips";
 }
 
-/** Project folder name: a summary of the project's clip titles. */
+/** Project folder name: the first clip's title, plus a clip count when there is more than one clip. Joining all titles produced garbage for repetitive titles (eleven "Music m:ss–m:ss" titles truncated mid-token). */
 export function projectSlugFor(clips: Array<{ title: string }>): string {
-  const summary = clips.map((c) => c.title).join(" ");
-  return slugify(summary);
+  if (clips.length === 0) return "clips";
+  const first = slugify(clips[0].title);
+  return clips.length > 1 ? `${first}-${clips.length}-clips` : first;
 }
 
 /** List all projects (any folder with a result.json), newest first. */
@@ -352,11 +353,25 @@ function pickMomentsFor(
   let moments = transcript.fromWhisper && transcript.segments.length > 0
     ? pickMoments(transcript, targetLength, opts.autoMaxClips)
     : [];
+  // Music-video exception (auto mode only): when spoken words cover under
+  // 10% of the video, one lyric blip must not collapse the whole video
+  // into a single clip. Split evenly into music clips instead.
+  const music = opts.mode === "auto" && isMusicVideo(transcript, duration);
+  if (music) {
+    warnings.push(
+      "Music video detected (spoken words cover under 10% of the video); splitting evenly into music clips instead of speech moments.",
+    );
+    moments = [];
+  }
   if (moments.length === 0) {
-    if (transcript.fromWhisper) {
+    if (transcript.fromWhisper && !music) {
       warnings.push("No strong moments found in the transcript; falling back to equal time split.");
     }
-    const split = uniformSplit(duration, targetLength);
+    const split = uniformSplit(
+      duration,
+      targetLength,
+      music ? "music clip (even split)" : undefined,
+    );
     moments = opts.autoMaxClips > 0 ? split.slice(0, opts.autoMaxClips) : split;
   }
   // Mixed mode: alternate 30s and 60s clip lengths.

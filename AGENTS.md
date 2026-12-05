@@ -255,6 +255,11 @@ Example, exact: a 1:40 (100 s) video with 30 s chosen =
 
 **Auto mode:** the AI decides how many clips one video yields
 (no cap by default, `autoMaxClips` 0 = no limit). Moments must not overlap.
+**Music-video exception:** when spoken words cover under 10% of the
+video (`isMusicVideo()` in `src/analyze.ts`, `MUSIC_SPEECH_COVERAGE_MAX
+= 0.1`), the video is split evenly into music clips (titles
+"Music m:ss–m:ss") instead of speech moments — one lyric blip must not
+collapse a whole song into a single clip.
 
 ### 8.1 Captions and safe zone (exact)
 
@@ -338,8 +343,9 @@ Example, exact: a 1:40 (100 s) video with 30 s chosen =
 
 ### 8.3 Project folders (exact)
 
-Every video job gets its own project folder under `outputDir`, named from a
-summary of that project's clip titles. A project can be reopened later
+Every video job gets its own project folder under `outputDir`, named from
+the first clip's title plus a clip count when there is more than one clip
+(e.g. `music-0-00-0-30-11-clips`). A project can be reopened later
 (`View last results` / `list_results`) to change settings and re-export
 without re-processing from scratch. Never write loose clips into the repo
 root or the user's home directory.

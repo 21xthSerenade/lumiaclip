@@ -3,6 +3,32 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.10] - 2026-12-05
+
+### Added
+- **Music-video exception in auto mode** (`src/analyze.ts`,
+  `isMusicVideo`, `MUSIC_SPEECH_COVERAGE_MAX = 0.1`; `src/pipeline.ts`,
+  `pickMomentsFor`): when spoken words cover under 10% of a video's
+  duration, the video is treated as music and split evenly into music
+  clips (reason "music clip (even split)", titles "Music 0:30–1:00")
+  instead of hunting speech moments. Without this, one lyric blip
+  collapsed a whole 5:10 music video into a single clip while the same
+  video on the other transcription backend (which heard only music)
+  split into 11 clips. A film with sparse dialogue (~12% speech) is
+  not music and keeps its speech moments.
+
+### Known behaviour
+- In a music run, the one clip covering a lyric passage still gets a
+  lyric-derived title (e.g. "Just Uses Tears") because `buildClip()`
+  titles from speech text whenever any exists. The real-lyrics work
+  (fetching the song's actual lyrics) will replace these with real
+  lyric lines.
+- **Project folder name** (`src/pipeline.ts`, `projectSlugFor`): the
+  folder is now the first clip's title plus a clip count ("music-0-00-
+  0-30-11-clips") instead of all titles joined and truncated at 60
+  characters, which produced garbage for repetitive titles (eleven
+  "Music m:ss–m:ss" titles cut off mid-token).
+
 ## [0.1.9] - 2026-12-05
 
 ### Fixed

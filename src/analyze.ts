@@ -3,6 +3,7 @@
 // score is a transparent heuristic over the transcript text.
 
 import type { Moment, Transcript, TranscriptSegment } from "./types.js";
+import { isNonSpeech } from "./util.js";
 
 const HOOK_WORDS_EN = [
   "secret", "never", "always", "best", "worst", "amazing", "incredible",
@@ -189,11 +190,33 @@ export function pickMoments(
 }
 
 /**
+ * Music-video exception: a video is "music" when spoken words cover less
+ * than this share of its duration. A song with one lyric passage (e.g.
+ * 9 s of lyrics in a 310 s video = 3%) is music; a film with sparse
+ * dialogue (e.g. ~104 s in 888 s = 12%) is not. Music videos are split
+ * evenly into music clips instead of hunting for speech moments, because
+ * a single lyric blip would otherwise collapse the whole video into
+ * one clip.
+ */
+export const MUSIC_SPEECH_COVERAGE_MAX = 0.1;
+
+/** True when the transcript's spoken words cover under MUSIC_SPEECH_COVERAGE_MAX of the video. Non-speech markers ("[MUSIC]") do not count as speech. */
+export function isMusicVideo(transcript: Transcript, duration: number): boolean {
+  if (!transcript.fromWhisper || duration <= 0 || transcript.segments.length === 0) return false;
+  let speech = 0;
+  for (const seg of transcript.segments) {
+    if (isNonSpeech(seg.text)) continue;
+    speech += Math.max(0, seg.end - seg.start);
+  }
+  return speech / duration < MUSIC_SPEECH_COVERAGE_MAX;
+}
+
+/**
  * Uniform split fallback when no transcript exists: cut the video into
  * equal chunks of `targetLength`, the last one shorter (remainder).
  * E.g. 100s at 30s -> 30, 30, 30, 10.
  */
-export function uniformSplit(duration: number, targetLength: number): Moment[] {
+export function uniformSplit(duration: number, targetLength: number, reason = "equal split (no transcript)"): Moment[] {
   const moments: Moment[] = [];
   let start = 0;
   let i = 0;
@@ -203,7 +226,7 @@ export function uniformSplit(duration: number, targetLength: number): Moment[] {
       start,
       end,
       score: 50,
-      reasons: ["equal split (no transcript)"],
+      reasons: [reason],
       text: "",
     });
     start = end;
