@@ -354,7 +354,7 @@ async function settingsMenu(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
       `  2. Default clip mode:     ${cfg.defaultMode}`,
       `  3. Content language:      ${cfg.contentLanguage}`,
       `  4. Output folder:         ${cfg.outputDir}`,
-      `  5. Max clips (AUTO mode): ${cfg.autoMaxClips}`,
+      `  5. Max clips (AUTO mode): ${cfg.autoMaxClips === 0 ? "no limit" : cfg.autoMaxClips}`,
       `  6. Interface:             ${cfg.interface}${cfg.interface === "web" ? ` (${t(lang, "interfaceNote")})` : ""}`,
       `  7. Parallel jobs:         ${cfg.parallelJobs} clip${cfg.parallelJobs > 1 ? "s" : ""} at a time`,
       `  8. Caption style:         ${cfg.captionStyle ?? "highlight"} (highlight = word-by-word, classic = bottom captions)`,
@@ -378,9 +378,9 @@ async function settingsMenu(rl: RL, cfg: LumiaConfig): Promise<LumiaConfig> {
       const dir = await ask(rl, "Output folder: ");
       if (dir) next.outputDir = dir;
     } else if (choice === 5) {
-      const rawMax = await ask(rl, "Max clips (1-10): ");
+      const rawMax = await ask(rl, "Max clips (0 = no limit, 1-50): ");
       const n = parseInt(rawMax, 10);
-      if (Number.isFinite(n) && n >= 1 && n <= 10) next.autoMaxClips = n;
+      if (Number.isFinite(n) && n >= 0 && n <= 50) next.autoMaxClips = n;
     } else if (choice === 6) {
       const n = await pickNumber(rl, "Interface", ["CLI (available now)", "Web UI (v0.2.0, not built yet)"]);
       if (n === 2) {

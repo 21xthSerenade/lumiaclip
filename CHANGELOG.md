@@ -3,6 +3,28 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.7] - 2026-12-05
+
+### Changed
+- **AUTO mode no longer caps the clip count** (`src/config.ts`,
+  `src/analyze.ts`, `src/pipeline.ts`, `src/cli.ts`): `autoMaxClips`
+  now defaults to **0 = no limit** (was 5), so a long video yields as
+  many clips as its content supports instead of stopping at 5. The
+  user can still set a cap in Settings (option 5, now 0-50, 0 = no
+  limit); the resume path no longer forces a minimum of 5 either.
+- **Moment score floor lowered 45 to 35** (`src/analyze.ts`,
+  `MIN_MOMENT_SCORE`): plain spoken content scores around 40, so the
+  old floor cut real dialogue. 35 keeps dialogue and still drops
+  music/silence markers (which score around 15-25).
+- Honest note: removing the cap does not manufacture clips where
+  there is no dialogue. Measured on the 14m48s Sintel film (78
+  segments, 53 of them music/silence): 15 segments score >= 35, but
+  they cluster in 3 short dialogue scenes (50 s, 44 s, 10 s), and the
+  no-overlap rule allows ~1-2 non-overlapping 30 s windows per scene,
+  so that film still yields 5 clips. A dialogue-dense long video
+  (podcast, talk, vlog) is where the removed cap matters: its moments
+  are spread across the whole duration instead of clustered.
+
 ## [0.1.6] - 2026-12-05
 
 ### Fixed

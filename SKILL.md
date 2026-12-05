@@ -248,8 +248,9 @@ so and asks for the file directly — the link input stays because it is
 sometimes useful.
 
 ### 9.3 Auto mode
-`--mode auto` (or menu → auto). The AI picks the moments (max 5 by default,
-`autoMaxClips`). Moments never overlap. Each clip shows its score and its
+`--mode auto` (or menu → auto). The AI picks the moments (no cap by
+default, `autoMaxClips` 0 = no limit, settable 0-50 in Settings).
+Moments never overlap. Each clip shows its score and its
 hook score (first 3 s).
 
 ### 9.4 Fixed length + remainder
@@ -336,7 +337,7 @@ Input: a locally generated test video, `sample.mp4` — 68.6 s, 1280×720,
 $ lumia clip sample.mp4 --platform tiktok --mode auto --lang en
 Download: local file sample.mp4
 Transcribe: Whisper (tiny), 27 segments, 233 words, fromWhisper=true
-Analyse: 1 non-overlapping moment scoring >= 45 (the strict no-overlap
+Analyse: 1 non-overlapping moment scoring >= 35 (the strict no-overlap
   rule rejects the lower-scoring candidates that overlap it)
 Clip: 1 clip, 720x1280, 30.0 s, highlight captions, .srt, 2 thumbnails
 Export: lumiaclip-output/but-wait-why-is-the-sky-not-violet/
@@ -354,7 +355,7 @@ and no hook word, so the formula gives base 50. That is the hook score
 working as designed: it discriminates. An earlier run on the same video
 (picked before the no-overlap rule was tightened) produced 2 clips with
 scores 70 and 62; how many clips auto mode yields depends on how many
-non-overlapping moments score >= 45.
+non-overlapping moments score >= 35.
 
 ## 14. Verification checklist (run before saying "it works")
 

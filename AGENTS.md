@@ -147,7 +147,7 @@ Config file: `~/.config/lumiaclip/config.json`. Created on first run.
 | `defaultPlatform` | `"tiktok"` | Platform preset used when none is chosen |
 | `defaultMode` | `"auto"` | Clip mode: `auto`, `30`, `60`, or `mixed` |
 | `outputDir` | platform clips folder (see below) | Where project folders are created |
-| `autoMaxClips` | `5` | Max clips in auto mode (1–10, set in Settings) |
+| `autoMaxClips` | `0` (no limit) | Max clips in auto mode (0 = no limit, 1-50, set in Settings) |
 | `parallelJobs` | `1` | How many clips render at once (see warning below) |
 | `captionStyle` | `"highlight"` | `highlight` (word-by-word) or `classic` (bottom) |
 
@@ -446,7 +446,7 @@ instruct. Supported intents (English and Indonesian):
 ## 12. MCP server (exact tool list)
 
 Server name `lumiaclip`, version = `VERSION` in `config.ts` (currently
-`0.1.6`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
+`0.1.7`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
 Seven tools, in `src/mcp.ts`:
 
 | Tool | Purpose |

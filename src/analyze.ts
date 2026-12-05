@@ -130,9 +130,18 @@ export function scoreSegment(seg: TranscriptSegment, lang: string): { score: num
 }
 
 /**
+ * Minimum segment score to become a moment. Plain spoken content scores
+ * around 40, so 35 keeps real dialogue and drops music/silence markers
+ * (which score around 15-25). Lowering this is what lets sparse-dialogue
+ * videos (a film, a song) yield moments at all; the count itself is
+ * capped only by `maxClips` (0 = no cap).
+ */
+const MIN_MOMENT_SCORE = 35;
+
+/**
  * Pick the best moments from a transcript and merge them into clips.
- * `targetLength` is the desired clip length in seconds; `maxClips` caps output.
- * Moments are non-overlapping and ranked by score.
+ * `targetLength` is the desired clip length in seconds; `maxClips` caps
+ * output (0 = no cap). Moments are non-overlapping and ranked by score.
  */
 export function pickMoments(
   transcript: Transcript,
@@ -144,14 +153,14 @@ export function pickMoments(
       const { score, reasons } = scoreSegment(seg, transcript.language);
       return { seg, score, reasons };
     })
-    .filter((s) => s.score >= 45)
+    .filter((s) => s.score >= MIN_MOMENT_SCORE)
     .sort((a, b) => b.score - a.score);
 
   const moments: Moment[] = [];
   const used: Array<[number, number]> = [];
 
   for (const { seg, score, reasons } of scored) {
-    if (moments.length >= maxClips) break;
+    if (maxClips > 0 && moments.length >= maxClips) break;
     // Expand the segment into a clip window of targetLength, centred on it.
     const mid = (seg.start + seg.end) / 2;
     let start = Math.max(0, mid - targetLength / 2);

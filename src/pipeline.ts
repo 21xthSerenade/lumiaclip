@@ -354,7 +354,8 @@ function pickMomentsFor(
     if (transcript.fromWhisper) {
       warnings.push("No strong moments found in the transcript; falling back to equal time split.");
     }
-    moments = uniformSplit(duration, targetLength).slice(0, opts.autoMaxClips);
+    const split = uniformSplit(duration, targetLength);
+    moments = opts.autoMaxClips > 0 ? split.slice(0, opts.autoMaxClips) : split;
   }
   // Mixed mode: alternate 30s and 60s clip lengths.
   if (opts.mode === "mixed") {
@@ -530,7 +531,7 @@ async function resumePipeline(
   let moments = state.moments;
   if (moments.length === 0) {
     moments = pickMomentsFor(
-      { ...opts, mode: state.mode, length: state.length, autoMaxClips: Math.max(opts.autoMaxClips, 5) },
+      { ...opts, mode: state.mode, length: state.length, autoMaxClips: opts.autoMaxClips },
       platform,
       transcript,
       duration,

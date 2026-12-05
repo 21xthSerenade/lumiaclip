@@ -31,7 +31,7 @@ export interface LumiaConfig {
   defaultPlatform: PlatformId;
   defaultMode: ClipMode;
   outputDir: string;
-  /** Max clips produced in AUTO mode. */
+  /** Max clips produced in AUTO mode (0 = no limit). */
   autoMaxClips: number;
   /** Interface the user prefers: CLI now; web UI arrives in v0.2.0. */
   interface: "cli" | "web";
