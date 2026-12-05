@@ -36,7 +36,7 @@ in-CLI chat that fixes clips on plain-language instructions.
   video they produced identical transcript text. Force one with
   `LUMIA_TRANSCRIBER=faster-whisper|whisper-cpp|none`.
 - **`lumia doctor`:** checks every dependency (Node, ffmpeg/ffprobe,
-  yt-dlp, Python, faster-whisper, whisper.cpp binary, Whisper model) and
+  yt-dlp, Python, faster-whisper, OpenCV (optional), whisper.cpp binary, Whisper model) and
   prints OK / MISSING / BROKEN with a plain-language fix for each — no
   raw stack trace. Also in the menu as **Doctor**. Run it after installing
   and whenever something looks wrong.
@@ -98,9 +98,11 @@ One script for every platform (Android, Windows, Linux, macOS).
 What the script does: install the toolchain (node, ffmpeg, Python, git,
 cmake/clang for the whisper.cpp build), `npm install` + `npm run build`,
 install yt-dlp in a venv, then pick the transcription backend. **On Python
-3.14+ faster-whisper cannot install** (its PyAV dependency has no prebuilt
+3.14+ faster-whisper cannot install into the venv** (its PyAV dependency has no prebuilt
 wheel for 3.14 and fails to build from source), so the script skips it and
-goes straight to the **whisper.cpp route**: build whisper.cpp from source
+goes straight to the **whisper.cpp route** — unless a uv-managed `python`
+on PATH already has faster-whisper, which the script (and the pipeline)
+detects and uses instead. If neither is available, build whisper.cpp from source
 (~5 min) and download the `tiny` model (~75 MB). There is no prebuilt
 whisper.cpp binary for Android (Bionic libc), so building from source is the
 only path there. The script ends by running `lumia doctor` so you see the
@@ -123,8 +125,9 @@ npm link
 ```
 
 If `pip install faster-whisper` fails on your machine (see the Python 3.14
-note above), skip it — LumiaClip falls back to whisper.cpp automatically.
-To set whisper.cpp up by hand: clone
+note above), skip it — LumiaClip falls back to whisper.cpp automatically,
+unless a uv-managed `python` on PATH already has faster-whisper (detected
+automatically). To set whisper.cpp up by hand: clone
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp), build it with cmake,
 and make sure `whisper-cli` (older builds: `main`) is on your PATH. The
 `tiny` model downloads itself on first use. Verify everything with:
@@ -297,7 +300,7 @@ captions, titles, descriptions, SEO tags, and thumbnails.
 | Whisper not installed / transcription fails | Falls back to equal time split, says so in the output. Run `lumia doctor` to see which backend is missing and the fix |
 | whisper.cpp binary missing | The backend falls back (faster-whisper if present, else no-transcriber fallback). Fix: run `scripts/setup.sh` — it builds whisper.cpp from source |
 | Whisper model download failed (offline) | Clear error + fallback, never a fake transcript. Fix: check the connection and re-run the setup script, or let the first transcription download it |
-| `pip install faster-whisper` fails (PyAV build error) | Your Python is too new for PyAV (no prebuilt wheel for Python 3.14+). Skip faster-whisper — LumiaClip uses whisper.cpp instead. The setup scripts do this automatically |
+| `pip install faster-whisper` fails (PyAV build error) | Your Python is too new for PyAV (no prebuilt wheel for Python 3.14+). Skip faster-whisper — LumiaClip uses whisper.cpp instead, unless a uv-managed `python` on PATH already has it (detected automatically). The setup scripts do this automatically |
 | No strong moments in the transcript | Falls back to equal time split |
 | File not found / not a video | Clear error + how to fix it (drag & drop the file) |
 | Clip over the platform cap | Lengths are clamped to the platform preset |

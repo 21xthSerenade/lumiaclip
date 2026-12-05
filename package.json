@@ -43,6 +43,6 @@
     "test": "node test/mcp-smoke.mjs && node test/mcp-http-smoke.mjs"
   },
   "types": "dist/index.d.ts",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "type": "module"
 }

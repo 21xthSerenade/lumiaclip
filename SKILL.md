@@ -52,9 +52,15 @@ Prerequisites: Node.js >= 20, ffmpeg, Python 3 + a transcription
 backend, yt-dlp (for links). No API keys. No accounts. Transcription is
 auto-selected: faster-whisper first, whisper.cpp second (the tiny model
 downloads on first use), graceful no-transcriber fallback if neither is
-available. On Python 3.14 faster-whisper cannot install (no PyAV wheel),
-so use the whisper.cpp route: run `bash scripts/setup.sh`, then
-`lumia doctor` to verify. Missing pieces fail
+available. The faster-whisper python is resolved from candidates, in
+order: project venv python, then `python` on PATH (uv-managed), then
+`python3` on PATH — the first one where `import faster_whisper`
+succeeds wins. On Python 3.14 faster-whisper cannot install into the
+venv (no PyAV wheel), so use the whisper.cpp route — unless a
+uv-managed `python` on PATH already has faster-whisper, which
+LumiaClip detects and uses. Run `bash scripts/setup.sh`, then
+`lumia doctor` to verify (doctor also has an optional OpenCV row —
+face tracking is a future feature). Missing pieces fail
 clearly rather than silently: no ffmpeg → the render fails
 with a spawn error; no Whisper → transcription is skipped and clips fall
 back to equal split; no yt-dlp → link downloads fail and the tool asks
@@ -239,7 +245,7 @@ moment exists, it says so.
 
 ## 8. MCP tools (exact — 7 tools)
 
-Server: `lumiaclip` v0.1.13, stdio transport. Start: `npm run mcp` or the
+Server: `lumiaclip` v0.1.15, stdio transport. Start: `npm run mcp` or the
 `lumiaclip-mcp` bin. Config for Claude/Cursor/etc. (also printed by menu 7,
 Connect AI Agent):
 
@@ -376,8 +382,11 @@ Never show a bare stack trace as the only output. Always `Error:` +
   (`model: "tiny"` in `pipeline.ts` and the `transcribe_video` tool).
   There is no model selection in v0.1.2; transcription time grows with
   video length. The backend is auto-selected (faster-whisper →
-  whisper.cpp); force one with `LUMIA_TRANSCRIBER=faster-whisper|
-  whisper-cpp|none`.
+  whisper.cpp); the faster-whisper python is resolved from candidates
+  (project venv → `python` on PATH (uv) → `python3`); force one backend
+  with `LUMIA_TRANSCRIBER=faster-whisper|
+  whisper-cpp|none`. `lumia doctor` reports which python was found, plus
+  an optional OpenCV row (face tracking is a future feature).
 - yt-dlp downloads can be blocked by the site; some links will fail and
   that is expected — use the file fallback.
 - CLI preview is frames + open-in-player, not smooth in-terminal video.

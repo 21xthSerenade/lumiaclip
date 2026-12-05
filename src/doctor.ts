@@ -5,7 +5,13 @@
 
 import { existsSync, statSync } from "node:fs";
 import { modelPath, venvBin } from "./config.js";
-import { detectTranscriber, whisperAvailable, whisperCppBin } from "./transcribe.js";
+import {
+  detectTranscriber,
+  fasterWhisperCandidates,
+  pythonCv2Version,
+  resolveFasterWhisperPython,
+  whisperCppBin,
+} from "./transcribe.js";
 import { bold, dim, fail, green, ok, warn } from "./style.js";
 import { commandExists, runCmd } from "./util.js";
 
@@ -14,6 +20,8 @@ interface CheckRow {
   status: "ok" | "missing" | "broken";
   detail: string;
   fix: string;
+  /** Optional capability: a non-ok row does not fail the doctor run. */
+  optional?: boolean;
 }
 
 function mb(bytes: number): string {
@@ -89,8 +97,9 @@ async function checkPython(): Promise<CheckRow> {
 }
 
 async function checkFasterWhisper(): Promise<CheckRow> {
-  if (await whisperAvailable()) {
-    return { name: "faster-whisper", status: "ok", detail: "installed in the project venv", fix: "" };
+  const py = await resolveFasterWhisperPython();
+  if (py) {
+    return { name: "faster-whisper", status: "ok", detail: `installed via ${py.label}`, fix: "" };
   }
   let pyVersion = "";
   try {
@@ -104,11 +113,29 @@ async function checkFasterWhisper(): Promise<CheckRow> {
     name: "faster-whisper",
     status: "missing",
     detail: is314
-      ? `not installed — Python 3.14 has no PyAV wheel, so pip cannot build it (this is expected on newer Python; use whisper.cpp instead)`
+      ? `not installed — Python 3.14 has no PyAV wheel, so pip cannot build it (this is expected on newer Python; use whisper.cpp instead, or a uv-managed python that already has faster-whisper)`
       : "not installed",
     fix: is314
-      ? "Use the whisper.cpp backend instead: scripts/setup.sh"
+      ? "Use the whisper.cpp backend instead: scripts/setup.sh — or install faster-whisper into a python on PATH (e.g. via uv) and re-run doctor"
       : "Run: .venv/bin/pip install faster-whisper  (or: scripts/setup.sh)",
+  };
+}
+
+async function checkOpenCV(): Promise<CheckRow> {
+  // OpenCV is an OPTIONAL capability for now: face tracking is a future
+  // feature, not this release. Report it, never fail the run over it.
+  for (const cand of fasterWhisperCandidates()) {
+    const version = await pythonCv2Version(cand.cmd);
+    if (version) {
+      return { name: "OpenCV", status: "ok", detail: `cv2 ${version} via ${cand.label}`, fix: "" };
+    }
+  }
+  return {
+    name: "OpenCV",
+    status: "missing",
+    detail: "not installed (optional — face tracking is a future feature)",
+    fix: "Optional for now. To install: pip install opencv-python (or via uv: uv pip install opencv-python)",
+    optional: true,
   };
 }
 
@@ -170,6 +197,7 @@ export async function runDoctor(): Promise<number> {
     checkYtDlp,
     checkPython,
     checkFasterWhisper,
+    checkOpenCV,
     checkWhisperCpp,
     checkModel,
     checkBackend,
@@ -193,9 +221,11 @@ export async function runDoctor(): Promise<number> {
     const mark =
       row.status === "ok" ? green("OK     ") : row.status === "missing" ? warn("MISSING") : fail("BROKEN ");
     console.log(`  ${mark} ${row.name.padEnd(nameWidth)}  ${dim(row.detail)}`);
-    if (row.status !== "ok") {
+    if (row.status !== "ok" && !row.optional) {
       bad += 1;
       console.log(`         ${dim("Fix:")} ${row.fix}`);
+    } else if (row.status !== "ok") {
+      console.log(`         ${dim("Optional:")} ${row.fix}`);
     }
   }
   console.log("");

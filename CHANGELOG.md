@@ -3,6 +3,30 @@
 All notable changes to LumiaClip are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.15] - 2026-12-05
+
+### Added
+- **Detect a uv-managed `python` for faster-whisper + report OpenCV**
+  (`src/transcribe.ts`, `src/doctor.ts`, `scripts/setup.sh` step 5):
+  the faster-whisper python is now resolved from candidates, in
+  order — project venv python (`.venv/bin/python`), then `python` on
+  PATH (the uv-managed one), then `python3` on PATH. The first one
+  where `import faster_whisper` succeeds wins, and the transcript
+  records which one ran (`sourceDetail: "faster-whisper via ..."`);
+  a normal install (venv python with faster-whisper) behaves exactly
+  as before. This fixes the phone case where the venv python is 3.14
+  (no PyAV wheel) but a uv-managed `python` already has
+  faster-whisper + OpenCV working. `lumia doctor` reports
+  faster-whisper OK naming the interpreter it found, and has a new
+  **OpenCV** row (OK with the cv2 version, or MISSING as an optional
+  capability — its absence never fails the doctor run). setup.sh
+  skips the venv faster-whisper install when `python` already has
+  it, and notes OpenCV availability when present.
+- **OpenCV is detected only, not used.** No face tracking, no crop
+  animation, no cv2 in the pipeline in this release — that is a
+  separate feature (it lifts the AGENTS.md §2 no-face-tracking rule)
+  and needs its own design + the maintainer's explicit approval.
+
 ## [0.1.14] - 2026-12-05
 
 ### Fixed

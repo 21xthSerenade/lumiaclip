@@ -55,7 +55,7 @@ Three ways to use it, plus the relay:
 | Language | TypeScript 5.6, Node.js **>= 20**, ESM (`"type": "module"`) | One language for CLI + MCP + web later |
 | MCP | `@modelcontextprotocol/sdk` ^1.17.0, stdio + Streamable HTTP transports | Official SDK; agents connect over stdio locally, or over HTTPS via a tunnel (v0.1.13, Bearer token) |
 | Video | **ffmpeg** via subprocess (never a native binding) | Available everywhere, scriptable |
-| Transcription | **faster-whisper** via `python/transcribe.py` (subprocess), **whisper.cpp** binary via `src/transcribe.ts` (subprocess) | Free, local, word-timed; no API key. Auto-select: faster-whisper → whisper.cpp → no-transcriber fallback. Override: `LUMIA_TRANSCRIBER=faster-whisper\|whisper-cpp\|none`. When the faster-whisper model is already cached, transcription runs with `HF_HUB_OFFLINE=1` so the HuggingFace revision check never stalls on a slow proxy (proven: 1m57s → ~10s on the VM); when not cached yet, offline mode stays off so the first download works |
+| Transcription | **faster-whisper** via `python/transcribe.py` (subprocess), **whisper.cpp** binary via `src/transcribe.ts` (subprocess) | Free, local, word-timed; no API key. Auto-select: faster-whisper → whisper.cpp → no-transcriber fallback. Override: `LUMIA_TRANSCRIBER=faster-whisper\|whisper-cpp\|none`. The faster-whisper python is resolved from candidates, in order: project venv python (`.venv/bin/python`) → `python` on PATH (uv-managed) → `python3` on PATH; the first one where `import faster_whisper` succeeds wins, and the transcript records which one ran (`sourceDetail: "faster-whisper via ..."`). When the faster-whisper model is already cached, transcription runs with `HF_HUB_OFFLINE=1` so the HuggingFace revision check never stalls on a slow proxy (proven: 1m57s → ~10s on the VM); when not cached yet, offline mode stays off so the first download works |
 | Download | **yt-dlp** via subprocess | YouTube, Twitch, Kick, other streaming sites |
 | Runtime deps | Only `@modelcontextprotocol/sdk` | Everything else is Node built-ins + subprocesses |
 | Dev deps | `typescript`, `@types/node` | |
@@ -261,6 +261,14 @@ segment timestamps (`createWhisperProgressReporter()` in
    faster-whisper (`python/transcribe.py`) → whisper.cpp binary
    (`whisper-cli`, older builds `main`, word timestamps via `-ojf` full
    JSON, converted to the same Transcript shape) → no transcriber.
+   The faster-whisper python is resolved from candidates, in order:
+   project venv python (`.venv/bin/python`) → `python` on PATH (the
+   uv-managed one, for machines whose system python is 3.14 with no
+   PyAV wheel) → `python3` on PATH; the first one where
+   `import faster_whisper` succeeds wins, and the transcript records
+   which one ran (`sourceDetail: "faster-whisper via ..."`).
+   `lumia doctor` has an OpenCV row (optional capability — face
+   tracking is a future feature, its absence never fails the run).
    The whisper.cpp tiny model (`ggml-tiny.bin`) downloads on first use
    from the official HuggingFace ggml repo into the standard cache dir.
    Override with `LUMIA_TRANSCRIBER=faster-whisper|whisper-cpp|none`.
@@ -548,7 +556,7 @@ Full design + build status: `docs/relay-design.md`.
 ## 12. MCP server (exact tool list)
 
 Server name `lumiaclip`, version = `VERSION` in `config.ts` (currently
-`0.1.13`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
+`0.1.15`), stdio transport, entry `bin/lumiaclip-mcp.mjs` (`npm run mcp`).
 Seven tools, in `src/mcp.ts`:
 
 | Tool | Purpose |

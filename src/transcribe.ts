@@ -1,6 +1,12 @@
 // Whisper transcription wrapper (local, free, no API key).
 // Two backends, auto-selected in this order:
 //   1. faster-whisper (python/transcribe.py) — preferred where installed.
+//      The python that runs it is resolved from candidates, in order:
+//      project venv python (.venv/bin/python) → `python` on PATH (the
+//      uv-managed one on machines where the system python is 3.14 and
+//      has no PyAV wheel) → `python3` on PATH. The first one where
+//      `import faster_whisper` succeeds wins; a normal install (venv
+//      python with faster-whisper) behaves exactly as before.
 //   2. whisper.cpp binary (whisper-cli) — no Python/PyAV needed. This is
 //      the backend that works where Python 3.14 has no PyAV
 //      wheel and building PyAV from source fails (Cython error).
@@ -28,13 +34,81 @@ function venvPython(): string {
   return venvBin("python");
 }
 
-export async function whisperAvailable(): Promise<boolean> {
-  if (!existsSync(venvPython())) return false;
+/** A python that can run faster-whisper, with a short label for logs. */
+export interface FasterWhisperPython {
+  /** Command to run: an absolute venv path, or "python" / "python3". */
+  cmd: string;
+  /** Short label: "project venv" | "python (uv)" | "python3". */
+  label: string;
+}
+
+/** Candidate pythons for faster-whisper, in priority order. */
+export function fasterWhisperCandidates(): FasterWhisperPython[] {
+  return [
+    { cmd: venvPython(), label: "project venv" },
+    { cmd: "python", label: "python (uv)" },
+    { cmd: "python3", label: "python3" },
+  ];
+}
+
+const FASTER_WHISPER_PROBE_TIMEOUT_MS = 30000;
+
+/** Does this python have faster-whisper importable? */
+async function pythonHasFasterWhisper(cmd: string): Promise<boolean> {
   try {
-    await runCmd(venvPython(), ["-c", "import faster_whisper"], { timeoutMs: 30000 });
+    await runCmd(cmd, ["-c", "import faster_whisper"], { timeoutMs: FASTER_WHISPER_PROBE_TIMEOUT_MS });
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * First candidate python that can import faster_whisper, or null.
+ * Exported so it can be tested with fake candidates; the production
+ * path always passes fasterWhisperCandidates().
+ */
+export async function pickFasterWhisperPython(
+  cands: FasterWhisperPython[],
+): Promise<FasterWhisperPython | null> {
+  for (const c of cands) {
+    if (c.cmd.includes("/")) {
+      if (!existsSync(c.cmd)) continue;
+    } else if (!(await commandExists(c.cmd))) {
+      continue;
+    }
+    if (await pythonHasFasterWhisper(c.cmd)) return c;
+  }
+  return null;
+}
+
+let cachedFasterWhisperPython: FasterWhisperPython | null | undefined;
+
+/** Resolve the python to run faster-whisper with (cached per process). */
+export async function resolveFasterWhisperPython(): Promise<FasterWhisperPython | null> {
+  if (cachedFasterWhisperPython !== undefined) return cachedFasterWhisperPython;
+  cachedFasterWhisperPython = await pickFasterWhisperPython(fasterWhisperCandidates());
+  return cachedFasterWhisperPython;
+}
+
+export async function whisperAvailable(): Promise<boolean> {
+  return (await resolveFasterWhisperPython()) !== null;
+}
+
+/**
+ * OpenCV version for a python, or null when cv2 is not importable there.
+ * OpenCV is an optional capability (face tracking is a future feature),
+ * so callers must never treat null as a failure of the run.
+ */
+export async function pythonCv2Version(cmd: string): Promise<string | null> {
+  try {
+    const out = await runCmd(cmd, ["-c", "import cv2; print(cv2.__version__)"], {
+      timeoutMs: 15000,
+    });
+    const v = out.trim().split("\n")[0]?.trim() ?? "";
+    return v === "" ? null : v;
+  } catch {
+    return null;
   }
 }
 
@@ -263,9 +337,16 @@ async function transcribeWithFasterWhisper(
   lang: string,
   model: string,
 ): Promise<Transcript> {
+  const py = await resolveFasterWhisperPython();
+  if (!py) {
+    throw lumiaError(
+      "transcriber",
+      "No python with faster-whisper was found (checked the project venv, `python`, and `python3`).",
+    );
+  }
   const outPath = join(workDir, "transcript.json");
   await runCmd(
-    venvPython(),
+    py.cmd,
     [
       pythonTranscribeScript(),
       mediaFile,
@@ -294,6 +375,9 @@ async function transcribeWithFasterWhisper(
     fromWhisper: true,
     duration: 0,
     source: "whisper",
+    // Which python actually ran, so a run log shows it (a file path or a
+    // command name is not a secret).
+    sourceDetail: `faster-whisper via ${py.label}`,
   };
 }
 

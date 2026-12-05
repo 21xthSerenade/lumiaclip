@@ -23,9 +23,12 @@
 #      command instead.
 #   3. npm install + npm run build.
 #   4. Python venv + yt-dlp.
-#   5. Transcription backend: tries faster-whisper first; if it cannot
-#      install (e.g. Python 3.14 has no PyAV wheel), falls back to the
-#      whisper.cpp route (build from source + tiny model download).
+#   5. Transcription backend: tries faster-whisper first — including a
+#      uv-managed `python` on PATH that already has it, even when the
+#      system python3 is 3.14 (no PyAV wheel); if it cannot install
+#      (e.g. Python 3.14 has no PyAV wheel), falls back to the whisper.cpp
+#      route (build from source + tiny model download). Also notes
+#      OpenCV availability (optional capability, future face tracking).
 #   6. Moves an old output folder setting (v0.1.2 default) to the new
 #      clips folder; user-chosen folders are untouched.
 #   7. Runs `lumia doctor` to verify everything.
@@ -171,6 +174,15 @@ CACHE_DIR="${HOME}/.cache/lumiaclip"
 PY_VER="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
 say "Picking a transcription backend (Python $PY_VER)"
 BACKEND="none"
+# A uv-managed `python` on PATH may already have faster-whisper even when
+# the system python3 is 3.14 (no PyAV wheel for pip to build). Detect it
+# first: the pipeline prefers it over building whisper.cpp, and no venv
+# install is needed for it.
+if command -v python >/dev/null 2>&1 && python -c "import faster_whisper" >/dev/null 2>&1; then
+  BACKEND="faster-whisper"
+  say "faster-whisper is already installed for python on PATH (e.g. via uv) — using it, no venv install needed."
+fi
+if [ "$BACKEND" = "none" ]; then
 if python3 -c 'import sys; exit(0 if sys.version_info < (3, 14) else 1)'; then
   say "Trying faster-whisper (works on Python older than 3.14)"
   if .venv/bin/pip install faster-whisper >/dev/null 2>&1 \
@@ -183,6 +195,7 @@ if python3 -c 'import sys; exit(0 if sys.version_info < (3, 14) else 1)'; then
 else
   say "Python 3.14 has no PyAV wheel, so faster-whisper cannot install here."
   say "Going straight to the whisper.cpp backend (no Python needed for transcription)."
+fi
 fi
 
 if [ "$BACKEND" = "none" ]; then
@@ -209,6 +222,12 @@ if [ "$BACKEND" = "none" ]; then
   fi
   BACKEND="whisper-cpp"
   say "whisper.cpp is ready."
+fi
+
+# OpenCV is an optional capability for now (face tracking is a future
+# feature, not this release). Just note it when it is already there.
+if command -v python >/dev/null 2>&1 && python -c "import cv2" >/dev/null 2>&1; then
+  say "OpenCV is available for python on PATH (noted for later; nothing to do now)."
 fi
 
 # --- 6. Move an old output folder setting to the new clips folder --------
