@@ -1,0 +1,123 @@
+// Small shell / ffmpeg helpers shared by the pipeline and the MCP server.
+
+import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { lumiaError } from "./types.js";
+
+export interface RunOptions {
+  timeoutMs?: number;
+  onProgress?: (line: string) => void;
+}
+
+/** Run a command, resolve with stdout, reject with a LumiaError on failure. */
+export function runCmd(
+  cmd: string,
+  args: string[],
+  opts: RunOptions = {},
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    const timer = opts.timeoutMs
+      ? setTimeout(() => {
+          child.kill("SIGKILL");
+          reject(lumiaError("timeout", `Command timed out: ${cmd} ${args.join(" ")}`));
+        }, opts.timeoutMs)
+      : undefined;
+    child.stdout.on("data", (d: Buffer) => {
+      out += d.toString();
+    });
+    child.stderr.on("data", (d: Buffer) => {
+      err += d.toString();
+      if (opts.onProgress) opts.onProgress(d.toString());
+    });
+    child.on("error", (e) => {
+      if (timer) clearTimeout(timer);
+      reject(lumiaError("spawn", `Could not run ${cmd}: ${e.message}`));
+    });
+    child.on("close", (code) => {
+      if (timer) clearTimeout(timer);
+      if (code === 0) resolve(out);
+      else
+        reject(
+          lumiaError(
+            "command_failed",
+            `Command failed (${cmd} ${args.join(" ")}), exit ${code}: ${err.trim().slice(-500)}`,
+          ),
+        );
+    });
+  });
+}
+
+export function which(cmd: string): boolean {
+  // Cheap synchronous check via `command -v` through execFile.
+  // Callers that need a boolean use this async wrapper instead.
+  return existsSync(`/usr/bin/${cmd}`) || existsSync(`/usr/local/bin/${cmd}`);
+}
+
+export async function commandExists(cmd: string): Promise<boolean> {
+  try {
+    await runCmd("command", ["-v", cmd]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Duration of a media file in seconds, via ffprobe. */
+export async function probeDuration(file: string): Promise<number> {
+  const out = await runCmd("ffprobe", [
+    "-v",
+    "error",
+    "-show_entries",
+    "format=duration",
+    "-of",
+    "csv=p=0",
+    file,
+  ]);
+  const n = parseFloat(out.trim());
+  if (!Number.isFinite(n) || n <= 0) {
+    throw lumiaError("probe", `Could not read duration of ${file}. The file may be corrupt or unsupported.`);
+  }
+  return n;
+}
+
+/** Video dimensions via ffprobe. */
+export async function probeSize(file: string): Promise<{ width: number; height: number }> {
+  const out = await runCmd("ffprobe", [
+    "-v",
+    "error",
+    "-select_streams",
+    "v:0",
+    "-show_entries",
+    "stream=width,height",
+    "-of",
+    "csv=p=0",
+    file,
+  ]);
+  const [w, h] = out.trim().split(",").map((s) => parseInt(s, 10));
+  if (!w || !h) throw lumiaError("probe", `Could not read video size of ${file}.`);
+  return { width: w, height: h };
+}
+
+export function formatSeconds(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+export function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60) || "clip";
+}
+
+/** Simple text progress bar line, e.g. [####------] 42% */
+export function progressBar(done: number, total: number, width = 24): string {
+  const frac = total > 0 ? Math.min(1, done / total) : 0;
+  const filled = Math.round(frac * width);
+  return `[${"#".repeat(filled)}${"-".repeat(width - filled)}] ${Math.round(frac * 100)}%`;
+}

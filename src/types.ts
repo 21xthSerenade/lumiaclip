@@ -1,0 +1,102 @@
+// Shared types for LumiaClip.
+
+export type PlatformId = "tiktok" | "shorts" | "reels" | "custom";
+
+export interface PlatformPreset {
+  id: PlatformId;
+  name: string;
+  /** Maximum clip length in seconds for this platform. */
+  maxClipSeconds: number;
+  /** Allowed clip lengths (seconds) the user can pick. */
+  allowedLengths: number[];
+  /** Default length used in AUTO mode. */
+  defaultLength: number;
+  /** Recommended aspect ratio. */
+  aspect: "9:16";
+}
+
+export type ClipMode = "auto" | "30" | "60" | "mixed";
+
+export type ContentLanguage = "en" | "id";
+export type ProgramLanguage = "en" | "id";
+
+export interface LumiaConfig {
+  programLanguage: ProgramLanguage;
+  contentLanguage: ContentLanguage;
+  defaultPlatform: PlatformId;
+  defaultMode: ClipMode;
+  outputDir: string;
+  /** Max clips produced in AUTO mode. */
+  autoMaxClips: number;
+}
+
+export interface TranscriptWord {
+  word: string;
+  start: number;
+  end: number;
+}
+
+export interface TranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+  words: TranscriptWord[];
+}
+
+export interface Transcript {
+  language: string;
+  segments: TranscriptSegment[];
+  /** True when this transcript came from Whisper; false when it is a fallback. */
+  fromWhisper: boolean;
+  duration: number;
+}
+
+export interface Moment {
+  start: number;
+  end: number;
+  score: number;
+  reasons: string[];
+  text: string;
+}
+
+export interface ClipAsset {
+  index: number;
+  file: string;
+  start: number;
+  end: number;
+  duration: number;
+  score: number;
+  title: string;
+  description: string;
+  tags: string[];
+  thumbnail: string;
+  captionFile: string;
+  text: string;
+}
+
+export interface RunResult {
+  runId: string;
+  source: string;
+  sourceType: "file" | "url";
+  platform: PlatformId;
+  mode: ClipMode;
+  duration: number;
+  language: string;
+  transcriptFromWhisper: boolean;
+  clips: ClipAsset[];
+  outputDir: string;
+  warnings: string[];
+  createdAt: string;
+}
+
+export interface LumiaError extends Error {
+  code: string;
+  fallback?: string;
+}
+
+export function lumiaError(code: string, message: string, fallback?: string): LumiaError {
+  const err = new Error(message) as LumiaError;
+  err.code = code;
+  err.fallback = fallback;
+  return err;
+}

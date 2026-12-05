@@ -1,0 +1,18 @@
+# LumiaClip Changelog
+
+All notable changes to LumiaClip are documented here.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.1.0] - 2026-12-05
+
+### Added
+- Project scaffold: TypeScript + Node.js, MIT license.
+- `lumia` CLI: interactive menu (Clip a video, View last results, Change Language, Help, Connect AI Agent, Exit) and direct mode (`lumia clip <path-or-url> --platform tiktok --mode auto`).
+- Input: local video file by path, or social media links (YouTube, Twitch, Kick, other streaming sites) via yt-dlp, with fallback + clear error notifications on every failure.
+- Platform filter first: TikTok / YouTube Shorts / Instagram Reels / Custom presets; mixed 30s + 60s output.
+- Clip length: 30s, 60s, or AUTO mode (AI decides how many clips); remainder auto-split (e.g. 1:40 video at 30s = 4x30s + 1x20s).
+- AI analysis: local Whisper transcription (faster-whisper, free, no API keys), transcript segment scoring for clip-worthiness (hook, complete thought, energy).
+- Output per clip: vertical 9:16 video, burned-in word-timed captions, generated title, description, SEO tags, and thumbnail (best frame + title overlay). Clips ranked by score.
+- MCP server (stdio, TypeScript MCP SDK) covering the whole job: download, transcribe, analyse, cut, caption, title, tags, thumbnail, list results. `Connect AI Agent` menu prints the exact MCP config for Claude/Cursor/etc.
+- Content languages: English + Indonesian, program default English.
+- README with install, quickstart, CLI usage, MCP setup, platform presets, troubleshooting and fallbacks.

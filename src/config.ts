@@ -1,0 +1,99 @@
+// Configuration, paths, and platform presets.
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { LumiaConfig, PlatformId, PlatformPreset } from "./types.js";
+
+export const VERSION = "0.1.0";
+
+export const PLATFORMS: Record<PlatformId, PlatformPreset> = {
+  tiktok: {
+    id: "tiktok",
+    name: "TikTok",
+    maxClipSeconds: 600,
+    allowedLengths: [30, 60],
+    defaultLength: 30,
+    aspect: "9:16",
+  },
+  shorts: {
+    id: "shorts",
+    name: "YouTube Shorts",
+    maxClipSeconds: 180,
+    allowedLengths: [30, 60],
+    defaultLength: 60,
+    aspect: "9:16",
+  },
+  reels: {
+    id: "reels",
+    name: "Instagram Reels",
+    maxClipSeconds: 540,
+    allowedLengths: [30, 60, 90],
+    defaultLength: 60,
+    aspect: "9:16",
+  },
+  custom: {
+    id: "custom",
+    name: "Custom",
+    maxClipSeconds: 600,
+    allowedLengths: [30, 60, 90],
+    defaultLength: 30,
+    aspect: "9:16",
+  },
+};
+
+export function platformById(id: string): PlatformPreset {
+  const key = id.toLowerCase() as PlatformId;
+  return PLATFORMS[key] ?? PLATFORMS.tiktok;
+}
+
+export function repoRoot(): string {
+  // src/ is one level below the repo root; dist/ is too.
+  return join(dirname(fileURLToPath(import.meta.url)), "..");
+}
+
+export function configDir(): string {
+  return join(homedir(), ".config", "lumiaclip");
+}
+
+export function configPath(): string {
+  return join(configDir(), "config.json");
+}
+
+export function defaultConfig(): LumiaConfig {
+  return {
+    programLanguage: "en",
+    contentLanguage: "en",
+    defaultPlatform: "tiktok",
+    defaultMode: "auto",
+    outputDir: join(process.cwd(), "lumiaclip-output"),
+    autoMaxClips: 5,
+  };
+}
+
+export function loadConfig(): LumiaConfig {
+  const cfg = defaultConfig();
+  try {
+    if (existsSync(configPath())) {
+      const raw = JSON.parse(readFileSync(configPath(), "utf-8")) as Partial<LumiaConfig>;
+      return { ...cfg, ...raw };
+    }
+  } catch {
+    // Corrupt config: fall back to defaults, do not crash.
+  }
+  return cfg;
+}
+
+export function saveConfig(cfg: LumiaConfig): void {
+  mkdirSync(configDir(), { recursive: true });
+  writeFileSync(configPath(), JSON.stringify(cfg, null, 2), "utf-8");
+}
+
+export function venvBin(name: string): string {
+  return join(repoRoot(), ".venv", "bin", name);
+}
+
+export function pythonTranscribeScript(): string {
+  return join(repoRoot(), "python", "transcribe.py");
+}
