@@ -100,24 +100,47 @@ export function startPreviewServer(result: RunResult): Promise<PreviewServer> {
             if (m) {
               const start = parseInt(m[1], 10);
               const end = m[2] ? Math.min(parseInt(m[2], 10), size - 1) : size - 1;
+              // Invalid range (starts past the end of the file, or an empty
+              // window): answer 416 instead of crashing. A bad Range header
+              // must never kill the preview server (and the CLI with it).
+              if (start >= size || end < start) {
+                res.writeHead(416, {
+                  "Content-Range": `bytes */${size}`,
+                  "Accept-Ranges": "bytes",
+                });
+                res.end();
+                return;
+              }
               res.writeHead(206, {
                 "Content-Type": type,
                 "Content-Range": `bytes ${start}-${end}/${size}`,
                 "Accept-Ranges": "bytes",
                 "Content-Length": end - start + 1,
               });
-              createReadStream(file, { start, end }).pipe(res);
+              const stream = createReadStream(file, { start, end });
+              stream.on("error", () => {
+                if (!res.headersSent) res.writeHead(500);
+                res.end();
+              });
+              stream.pipe(res);
               return;
             }
           }
           res.writeHead(200, { "Content-Type": type, "Content-Length": size, "Accept-Ranges": "bytes" });
-          createReadStream(file).pipe(res);
+          const stream = createReadStream(file);
+          stream.on("error", () => {
+            if (!res.headersSent) res.writeHead(500);
+            res.end();
+          });
+          stream.pipe(res);
           return;
         }
         res.writeHead(404);
         res.end("Not found");
       } catch {
-        res.writeHead(500);
+        // Headers may already be sent (e.g. a stream failed mid-response):
+        // never write them twice, that crashes the server process.
+        if (!res.headersSent) res.writeHead(500);
         res.end("Server error");
       }
     });
