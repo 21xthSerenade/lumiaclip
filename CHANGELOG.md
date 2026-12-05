@@ -46,7 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - Naming: "Kali Linux" is now the single generic name for the on-device
   test environment everywhere in the repo (docs, scripts, code comments,
-  help text, `lumia doctor` output). No "Termux" word remains in any
+  help text, `lumia doctor` output). The old name appears nowhere in any
   tracked repo file. Already-pushed git history was not rewritten.
 - `lumia doctor` is menu item 8; Exit moved to item 9.
 
